@@ -365,6 +365,8 @@ function labKindLabel_(kind, ud, codeType) {
 
 // ========== モード定義 ==========
 const MODES = {
+  // 3.45：VOC の作業（黄色のラベル V…-voc を読む・分析検体・深度第1種タブの VOC日時へ。書き込みは handleDepth1_）
+  'VOC': { phase: 2, col: 'VOC_T', workerCol: 'VOC_W', prevCol: null, strict: false },
   '削孔': { phase: 1, col: 'SAKKO_T', workerCol: 'SAKKO_W', prevCol: null, strict: false },
   '採取': { phase: 1, col: 'SAISHU', workerCol: 'SAISHU_W', prevCol: null, strict: true },
   // 採取はオプション扱い (現場で記録漏れの可能性) → 受入単独でも記録可
@@ -847,6 +849,11 @@ function handleScan(spreadsheetId, kind, mode, code, force, overrideWorker, conf
     let effectiveMode = mode;
     let autoSwitched = false;
 
+    // ---- 3.45：VOC の作業・深度第1種タブ（V…-voc・分析の WG）----
+    if (mode === 'VOC' || parsed.suffix === 'voc' || (mode === '分析' && parsed.codeType === 'WG')) {
+      return handleDepth1Route_(ss, mode, parsed, worker, force);
+    }
+
     // ---- 振り/ろか/分析 (v2: Lコード / 旧形式: 色文字+suffix コード) ----
     // v2.62: 振りコードを廃止し、ろかコード1本をラボ内で使い回す方針になった。
     // そのため接尾辞で工程を決めるのをやめ、他の工程と同じくモードボタンで決める。
@@ -1327,6 +1334,12 @@ function undoRecord(spreadsheetId, kind, baseCode, mode, worker) {
     const ss = openSpreadsheet_(spreadsheetId);
     getSiteIdOrThrow_(ss);
 
+    // 3.45：深度第1種タブ（VOC の作業・V…-voc と WG の分析）
+    const pcU = parseCodeV2(baseCode);
+    if (pcU && (mode === 'VOC' || pcU.suffix === 'voc' || (mode === '分析' && pcU.codeType === 'WG'))) {
+      return undoDepth1_(ss, pcU, mode);
+    }
+
     // v3.19: 振り/ろか/分析 (Lコード・分析検体シートに直接書く現行パス)
     if (mode === '振り' || mode === 'ろか' || mode === '分析') {
       const info = lookupKentaiByLCode_(ss, baseCode);
@@ -1523,6 +1536,107 @@ function formatDepthRange_(input) {
  * @param {string} pointDisp 地点表示 (例: "A1-1(上)")
  * @param {string} [worker] 記録した担当者
  */
+// ========== 3.45：分析検体・深度第1種タブ（VOC の作業・VOC と地下水 WG の分析）==========
+// 新しい形の現場（picker v4.04）は C 列の見出しが「VOCコード」で、土は <V のコード>-voc・地下水 WG は WG のコード。
+// 今の形の現場は C 列が「コード」で中身は D と WG（VOC の作業は無い・WG の分析だけ書ける）。
+const DEPTH1_HEADS_ = { VOC_T: 'VOC日時', VOC_W: 'VOC担当', BUN_T: '分析日時', BUN_W: '分析担当', POINT: '地点', DEPTH: '深度' };
+function depth1Sheet_(ss) {
+  const sh = ss.getSheetByName(SHEET_KENTAI_D1);
+  if (!sh) return null;
+  const lastCol = Math.max(sh.getLastColumn(), 1);
+  const head = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function(v) { return String(v || '').trim(); });
+  const cols = {};
+  Object.keys(DEPTH1_HEADS_).forEach(function(k) { const i = head.indexOf(DEPTH1_HEADS_[k]); if (i >= 0) cols[k] = i + 1; });
+  const iv = head.indexOf('VOCコード'), ic = head.indexOf('コード');
+  cols.CODE = iv >= 0 ? iv + 1 : (ic >= 0 ? ic + 1 : 0);
+  return { sheet: sh, cols: cols, isNew: iv >= 0, lastCol: lastCol };
+}
+// 深度第1種タブで、C 列が target（大文字）の行。無ければ 0
+function depth1FindRow_(d1, target) {
+  const lastRow = d1.sheet.getLastRow();
+  if (lastRow < 2 || !d1.cols.CODE) return 0;
+  const vals = d1.sheet.getRange(2, d1.cols.CODE, lastRow - 1, 1).getDisplayValues();
+  for (let i = 0; i < vals.length; i++) if (String(vals[i][0] || '').trim().toUpperCase() === target) return i + 2;
+  return 0;
+}
+// 深度調査タブの入れ物（V・WG）の受入日時（無ければ ''）
+function depthContainerUkeire_(ss, baseCode) {
+  try {
+    const r = resolveByCode_(ss, '深度調査', baseCode);
+    if (!r || !r.cols.UKEIRE) return '';
+    return r.sheet.getRange(r.row, r.cols.UKEIRE).getValue() || '';
+  } catch (e) { return ''; }
+}
+function handleDepth1Route_(ss, mode, parsed, worker, force) {
+  const isVoc = parsed.suffix === 'voc';
+  if (mode === 'VOC') {
+    const d1 = depth1Sheet_(ss);
+    if (!d1 || !d1.isNew) return { ok: false, message: 'この現場は VOC のコードがありません' };
+    if (isVoc) return handleDepth1_(ss, d1, mode, parsed, worker, force);
+    if (parsed.codeType === 'V') return { ok: false, message: '黄色のラベル（…-voc）を読んでください' };
+    if (parsed.codeType === 'WG') return { ok: false, message: '地下水（WG）は VOC の作業がありません。分析で読んでください' };
+    return { ok: false, message: 'VOC のコードではありません' };
+  }
+  if (isVoc && mode !== '分析') return { ok: false, message: '黄色のラベル（…-voc）は「VOC」か「分析」で読んでください' };
+  // 分析（V…-voc・WG）：今の分析と同じ担当の制限
+  const cfgA = MODES['分析'];
+  if (cfgA.requireWorkers && cfgA.requireWorkers.indexOf(worker) < 0) {
+    return { ok: false, message: '分析モードは ' + cfgA.requireWorkers.join('・') + ' のみ使用できます (現在: ' + worker + ')' };
+  }
+  const d1 = depth1Sheet_(ss);
+  if (!d1) return { ok: false, message: '「' + SHEET_KENTAI_D1 + '」タブがありません' };
+  return handleDepth1_(ss, d1, mode, parsed, worker, force);
+}
+function handleDepth1_(ss, d1, mode, parsed, worker, force) {
+  const isVoc = parsed.suffix === 'voc';
+  const inputCode = isVoc ? parsed.baseCode + '-voc' : parsed.baseCode;
+  const row = depth1FindRow_(d1, isVoc ? parsed.baseCode + '-VOC' : parsed.baseCode);
+  if (!row) return { ok: false, message: 'コード ' + inputCode + ' が「' + SHEET_KENTAI_D1 + '」タブに見つかりません' };
+  const c = d1.cols, sh = d1.sheet;
+  const tCol = mode === 'VOC' ? c.VOC_T : c.BUN_T, wCol = mode === 'VOC' ? c.VOC_W : c.BUN_W;
+  if (!tCol || !wCol) return { ok: false, message: '「' + SHEET_KENTAI_D1 + '」タブに「' + (mode === 'VOC' ? 'VOC日時' : '分析日時') + '」の列が見つかりません' };
+  const point = c.POINT ? String(sh.getRange(row, c.POINT).getDisplayValue() || '').trim() : '';
+  const depth = c.DEPTH ? String(sh.getRange(row, c.DEPTH).getDisplayValue() || '').trim() : '';
+  const ptDisp = (point || parsed.baseCode) + (depth ? '(' + depth + (isVoc ? ' VOC' : '') + ')' : '');
+  const existing = sh.getRange(row, tCol).getValue();
+  if (existing) {
+    const prevW = String(sh.getRange(row, wCol).getDisplayValue() || '').trim();
+    return { ok: false, point: point || parsed.baseCode, mode: mode, message: alreadyRecordedMsg_(mode, existing, ptDisp, prevW),
+             canUndo: true, code: inputCode, modeLabel: mode };
+  }
+  if (!force) {
+    let prevLabel = '';
+    if (mode === '分析' && isVoc) { if (!(c.VOC_T && sh.getRange(row, c.VOC_T).getValue())) prevLabel = 'VOC'; }
+    else if (!depthContainerUkeire_(ss, parsed.baseCode)) prevLabel = '受入';
+    if (prevLabel) {
+      return { ok: false, needConfirm: true, message: prevLabel + ' が完了していませんが ' + mode + ' を記録しますか？',
+               mode: mode, code: inputCode, autoMode: null };
+    }
+  }
+  const now = new Date();
+  sh.getRange(row, tCol).setValue(now);
+  sh.getRange(row, tCol).setNumberFormat('yyyy/MM/dd HH:mm');
+  sh.getRange(row, wCol).setValue(worker);
+  return { ok: true, message: mode + ' 記録完了: ' + ptDisp + ' 担当:' + worker, mode: mode, autoMode: null,
+           point: point || parsed.baseCode, depth: depth + (isVoc ? ' VOC' : ''), worker: worker, code: inputCode,
+           time: Utilities.formatDate(now, 'Asia/Tokyo', 'HH:mm:ss') };
+}
+function undoDepth1_(ss, parsed, mode) {
+  const d1 = depth1Sheet_(ss);
+  if (!d1) return { ok: false, message: '「' + SHEET_KENTAI_D1 + '」タブがありません' };
+  const isVoc = parsed.suffix === 'voc';
+  const row = depth1FindRow_(d1, isVoc ? parsed.baseCode + '-VOC' : parsed.baseCode);
+  if (!row) return { ok: false, message: 'コード ' + parsed.baseCode + ' の行が見つかりません' };
+  const tCol = mode === 'VOC' ? d1.cols.VOC_T : d1.cols.BUN_T, wCol = mode === 'VOC' ? d1.cols.VOC_W : d1.cols.BUN_W;
+  if (!tCol || !wCol) return { ok: false, message: mode + ' の列が見つかりません' };
+  const cur = String(d1.sheet.getRange(row, tCol).getDisplayValue() || '').trim();
+  const curW = String(d1.sheet.getRange(row, wCol).getDisplayValue() || '').trim();
+  if (!cur) return { ok: true, message: mode + 'は既に空です' };
+  d1.sheet.getRange(row, tCol).setValue('');
+  d1.sheet.getRange(row, wCol).setValue('');
+  return { ok: true, message: mode + 'の記録を消しました (前の値: ' + cur + ' ' + curW + ')' };
+}
+
 function alreadyRecordedMsg_(modeLabel, existing, pointDisp, worker) {
   const t = (existing instanceof Date) ? existing : new Date(existing);
   const valid = t && !isNaN(t.getTime());

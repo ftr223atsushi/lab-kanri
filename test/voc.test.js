@@ -66,6 +66,83 @@ test('old_codes_unchanged', () => {
   ok(w.ok === true, '今の形の WG の受入は今どおり');
 });
 
+// ---- Task 2：「VOC」モードと深度第1種タブへの分析・取り消し ----
+const D1 = '分析検体・深度第1種';
+// 深度第1種の列（1始まり）：VOC日時 6・VOC担当 7・分析日時 8・分析担当 9。行：2＝V-0001-voc・3＝V-0002-voc・4＝WG
+test('voc_mode_writes_voc_time', () => {
+  const h = env(newBook());
+  scan(h, 'SDFG-V-0001', '受入');
+  const a = scan(h, 'SDFG-V-0001-voc', 'VOC');
+  ok(a.ok === true && a.mode === 'VOC', 'VOC で黄色のラベル(' + JSON.stringify(a) + ')');
+  ok(cell(h, D1, 2, 6) instanceof Date && cell(h, D1, 2, 7) === '田中', 'VOC日時・VOC担当に書く');
+  ok(cell(h, D1, 2, 8) === '' && cell(h, D1, 3, 6) === '', 'ほかの列・行は空のまま');
+  const b = scan(h, 'SDFG-V-0001-voc', 'VOC');
+  ok(b.ok === false && /記録済み/.test(b.message) && b.canUndo === true && b.code === 'SDFG-V-0001-voc', 'もう一度は記録済み・取り消せる(' + JSON.stringify(b) + ')');
+});
+test('voc_mode_confirm_without_ukeire', () => {
+  const h = env(newBook());
+  const a = scan(h, 'SDFG-V-0002-voc', 'VOC');
+  ok(a.ok === false && a.needConfirm === true && a.mode === 'VOC' && a.code === 'SDFG-V-0002-voc', '入れ物の受入が無ければ確認(' + JSON.stringify(a) + ')');
+  ok(cell(h, D1, 3, 6) === '', '確認の前は書かない');
+  const b = scan(h, 'SDFG-V-0002-voc', 'VOC', '田中', true);
+  ok(b.ok === true && cell(h, D1, 3, 6) instanceof Date, 'OK（force）で書く');
+});
+test('voc_mode_wrong_codes', () => {
+  const h = env(newBook());
+  const m = (code) => scan(h, code, 'VOC').message;
+  ok(m('SDFG-V-0001') === '黄色のラベル（…-voc）を読んでください', 'V の入れ物(' + m('SDFG-V-0001') + ')');
+  ok(m('SDFG-WG-0001') === '地下水（WG）は VOC の作業がありません。分析で読んでください', 'WG(' + m('SDFG-WG-0001') + ')');
+  ok(m('SDFG-D-0001') === 'VOC のコードではありません', 'D');
+  ok(m('SDFG-S-0001') === 'VOC のコードではありません', 'S');
+  const n = tab(h, D1).rows.map(r => r[5]).join('');
+  ok(n === 'VOC日時', '何も書かない');
+});
+test('voc_on_old_site', () => {
+  const h = env(oldBook());
+  const r = scan(h, 'SDFG-D-0001', 'VOC');
+  ok(r.ok === false && r.message === 'この現場は VOC のコードがありません', '今の形では VOC のコードが無い(' + JSON.stringify(r) + ')');
+});
+test('bunseki_voc_and_wg', () => {
+  const h = env(newBook());
+  scan(h, 'SDFG-V-0001', '受入');
+  scan(h, 'SDFG-V-0001-voc', 'VOC');
+  const a = scan(h, 'SDFG-V-0001-voc', '分析', '早川');
+  ok(a.ok === true && cell(h, D1, 2, 8) instanceof Date && cell(h, D1, 2, 9) === '早川', '分析で -voc は分析日時(' + JSON.stringify(a) + ')');
+  const b = scan(h, 'SDFG-V-0002-voc', '分析', '早川');
+  ok(b.ok === false && b.needConfirm === true, 'VOC日時が無ければ確認(' + JSON.stringify(b) + ')');
+  const c = scan(h, 'SDFG-V-0001-voc', '分析', '田中');
+  ok(c.ok === false && /早川/.test(c.message), '分析は今と同じ担当の制限(' + c.message + ')');
+  const w = scan(h, 'SDFG-WG-0001', '分析', '早川');
+  ok(w.ok === false && w.needConfirm === true, 'WG の受入が無ければ確認(' + JSON.stringify(w) + ')');
+  scan(h, 'SDFG-WG-0001', '受入');
+  const w2 = scan(h, 'SDFG-WG-0001', '分析', '早川');
+  ok(w2.ok === true && cell(h, D1, 4, 8) instanceof Date && cell(h, D1, 4, 9) === '早川', 'WG の分析日時(' + JSON.stringify(w2) + ')');
+});
+test('bunseki_wg_on_old_site', () => {
+  const h = env(oldBook());
+  scan(h, 'SDFG-WG-0001', '受入');
+  const r = scan(h, 'SDFG-WG-0001', '分析', '早川');
+  ok(r.ok === true && cell(h, D1, 3, 8) instanceof Date, '今の形の WG も分析日時に書ける(' + JSON.stringify(r) + ')');
+});
+test('voc_label_in_other_modes', () => {
+  const h = env(newBook());
+  const r = scan(h, 'SDFG-V-0001-voc', '受入');
+  ok(r.ok === false && r.message === '黄色のラベル（…-voc）は「VOC」か「分析」で読んでください', '受入で -voc(' + r.message + ')');
+});
+test('undo_voc_and_bunseki', () => {
+  const h = env(newBook());
+  scan(h, 'SDFG-V-0001', '受入');
+  scan(h, 'SDFG-V-0001-voc', 'VOC');
+  scan(h, 'SDFG-V-0001-voc', '分析', '早川');
+  const u = h.ctx.undoRecord('SIN', '深度調査', 'SDFG-V-0001-voc', '分析', '早川');
+  ok(u.ok === true && cell(h, D1, 2, 8) === '' && cell(h, D1, 2, 9) === '', '分析の取り消し(' + JSON.stringify(u) + ')');
+  const v = h.ctx.undoRecord('SIN', '深度調査', 'SDFG-V-0001-voc', 'VOC', '田中');
+  ok(v.ok === true && cell(h, D1, 2, 6) === '' && cell(h, D1, 2, 7) === '', 'VOC の取り消し(' + JSON.stringify(v) + ')');
+  scan(h, 'SDFG-WG-0001', '受入');
+  scan(h, 'SDFG-WG-0001', '分析', '早川');
+  const w = h.ctx.undoRecord('SIN', '深度調査', 'SDFG-WG-0001', '分析', '早川');
+  ok(w.ok === true && cell(h, D1, 4, 8) === '', 'WG の分析の取り消し(' + JSON.stringify(w) + ')');
+});
 for (const [name, fn] of tests) {
   try { fn(); } catch (e) { ok(false, name + ' が例外: ' + (e && e.stack || e)); }
 }
