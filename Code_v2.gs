@@ -34,7 +34,7 @@
 // ========== バージョン ==========
 // 形式: メジャー.マイナー-yyyyMMdd.HHmm (更新ごとに 0.01 上げ、日時はデプロイ日時)
 // APK 側 (index.html の APP_VERSION) と揃えること
-const APP_VERSION = '3.42-20261124.0023';
+const APP_VERSION = '3.43-20261129.1823';
 
 // ========== アプリの更新案内 ==========
 // ドライブに置いた最新APKの直リンクをここに書く。空なら案内は出ない。
@@ -770,7 +770,8 @@ function resolveByCode_(ss, kind, baseCode) {
       depth:  cell(cols.DEPTH),
       status: cell(cols.STATUS),
       extra:  kc.extraCol ? cell(cols[kc.extraCol]) : '',
-      suiji:  cols.SUIJI ? cell(cols.SUIJI) : ''
+      suiji:  cols.SUIJI ? cell(cols.SUIJI) : '',
+      genchiDepth: cols.GENCHI_DEPTH ? cell(cols.GENCHI_DEPTH) : ''   // 3.43：見出し「現地深度」の値（種別を問わず）
     };
   }
   return null;
@@ -779,6 +780,8 @@ function resolveByCode_(ss, kind, baseCode) {
 // v3.09: 記録メッセージ・日報に出す深度。配管は現地深度(現場の実測)があればそちらを優先し、
 // 無ければ計画深度(採取深度)。他種別は従来どおり resolved.depth (深度調査は計画深度・地下水は空)
 function dispDepth_(kind, resolved) {
+  // 3.43：種別を問わず現地深度（深度調査の予備を使ったとき shast が入れる）があればそれ
+  if (resolved.genchiDepth) return resolved.genchiDepth;
   if (kind === '配管・ピット・盛り土下' && resolved.extra) return resolved.extra;
   return resolved.depth || '';
 }
@@ -1501,6 +1504,8 @@ function formatDepthRange_(input) {
   let s = String(input || '').trim();
   if (!s) return '';
   if (/m$/i.test(s)) return s;
+  // 3.43：m を足すのは数字だけ（範囲を含む）のとき。「洗浄後」「5.30（粘土の境）」などはそのまま（picker v4.03 の決め）
+  if (!/^\d+(?:\.\d+)?(?:\s*[-～~]\s*\d+(?:\.\d+)?)?$/.test(s)) return s;
   return s + 'm';
 }
 
@@ -1855,7 +1860,7 @@ function collectDailyRows_(ss) {
       if (get(w.STATUS) === '削除') return;
       const point = get(w.POINT);
       const ud = (kind === '土壌ガス') ? 'ガス'
-               : (cfg.hasUd ? udDisplay(get(w.UD)) : get(w.DEPTH));
+               : (cfg.hasUd ? udDisplay(get(w.UD)) : ((w.GENCHI_DEPTH && get(w.GENCHI_DEPTH)) || get(w.DEPTH)));   // 3.43：現地深度を優先
       // v3.17: 水位があれば「上下/深度/色」欄に付記する (地下水行のみ値がある。
       //        値の有無だけで判定し、コード種別からは判定しない＝シートの値をそのまま引用する方針)
       const suiji = w.SUIJI ? get(w.SUIJI) : '';
@@ -2380,7 +2385,7 @@ function readKindWorkRows_(ss, kind, labMap) {
       get(w.FUKAN), get(w.FUKAN_W), get(w.STATUS),
       // v3.02: 15=現地深度 (配管のみ。受入ラベルは計画深度=採取深度ではなく現地深度で刷る)。
       //        配管以外の種別は空
-      (cfg.extraCol === 'GENCHI_DEPTH') ? get(w.GENCHI_DEPTH) : '',
+      w.GENCHI_DEPTH ? get(w.GENCHI_DEPTH) : '',   // 3.43：深度調査も（picker v4.03 が見出し「現地深度」を足す）。無い種別・古いシートは空
       // v3.08: 16=水位 (深度調査の地下水行 (WG/WP) のみ値あり。見出し「水位」が無いブックは空)
       w.SUIJI ? get(w.SUIJI) : ''
     ]);
