@@ -857,7 +857,7 @@ function handleScan(spreadsheetId, kind, mode, code, force, overrideWorker, conf
     let autoSwitched = false;
 
     // ---- 3.45：VOC の作業・深度第1種タブ（V…-voc・分析の WG）----
-    if (mode === 'VOC' || parsed.suffix === 'voc' || (mode === '分析' && parsed.codeType === 'WG')) {
+    if (mode === 'VOC' || parsed.suffix === 'voc' || (mode === '分析' && parsed.format === 'v2' && parsed.codeType === 'WG')) {
       return handleDepth1Route_(ss, mode, parsed, worker, force);
     }
 
@@ -942,6 +942,8 @@ function handleScan(spreadsheetId, kind, mode, code, force, overrideWorker, conf
 
     // ガスの分析はガスシート直書き (phase1扱い)。他種別の分析はLコードのみ。
     if (effectiveMode === '分析' && effectiveKind !== '土壌ガス') {
+      // 3.45：V（VOC の入れ物）は黄色のラベルを読む（点検の直し）
+      if (parsed.codeType === 'V') return { ok: false, message: '黄色のラベル（…-voc）を読んでください' };
       return { ok: false, message: '分析モードでは -roka 付きのLコードを読んでください' };
     }
 
@@ -1347,8 +1349,8 @@ function undoRecord(spreadsheetId, kind, baseCode, mode, worker) {
 
     // 3.45：深度第1種タブ（VOC の作業・V…-voc と WG の分析）
     const pcU = parseCodeV2(baseCode);
-    if (pcU && (mode === 'VOC' || pcU.suffix === 'voc' || (mode === '分析' && pcU.codeType === 'WG'))) {
-      return undoDepth1_(ss, pcU, mode);
+    if (pcU && (mode === 'VOC' || pcU.suffix === 'voc' || (mode === '分析' && pcU.format === 'v2' && pcU.codeType === 'WG'))) {
+      return undoDepth1_(ss, pcU, mode, worker);
     }
 
     // v3.19: 振り/ろか/分析 (Lコード・分析検体シートに直接書く現行パス)
@@ -1632,7 +1634,7 @@ function handleDepth1_(ss, d1, mode, parsed, worker, force) {
            point: point || parsed.baseCode, depth: depth + (isVoc ? ' VOC' : ''), worker: worker, code: inputCode,
            time: Utilities.formatDate(now, 'Asia/Tokyo', 'HH:mm:ss') };
 }
-function undoDepth1_(ss, parsed, mode) {
+function undoDepth1_(ss, parsed, mode, worker) {
   const d1 = depth1Sheet_(ss);
   if (!d1) return { ok: false, message: '「' + SHEET_KENTAI_D1 + '」タブがありません' };
   const isVoc = parsed.suffix === 'voc';
@@ -1643,6 +1645,9 @@ function undoDepth1_(ss, parsed, mode) {
   const cur = String(d1.sheet.getRange(row, tCol).getDisplayValue() || '').trim();
   const curW = String(d1.sheet.getRange(row, wCol).getDisplayValue() || '').trim();
   if (!cur) return { ok: true, message: mode + 'は既に空です' };
+  // ほかの取り消しと同じく訂正履歴に前の値を残す（点検の直し）
+  const pt = String(d1.sheet.getRange(row, d1.cols.POINT || 1).getDisplayValue() || '').trim();
+  appendCorrectionLog_(ss, SHEET_KENTAI_D1, isVoc ? parsed.baseCode + '-voc' : parsed.baseCode, pt, mode, cur + (curW ? ' ' + curW : ''), '', worker || '', '取り消し');
   d1.sheet.getRange(row, tCol).setValue('');
   d1.sheet.getRange(row, wCol).setValue('');
   return { ok: true, message: mode + 'の記録を消しました (前の値: ' + cur + ' ' + curW + ')' };
@@ -2038,7 +2043,8 @@ function collectDailyRows_(ss) {
     dv.forEach(function(r) {
       const get = function(col) { return (col && col >= 1 && col <= r.length) ? String(r[col - 1] == null ? '' : r[col - 1]).trim() : ''; };
       const code = get(d1.cols.CODE);
-      const ud = get(d1.cols.DEPTH) + (/-VOC$/i.test(code) ? ' VOC' : '');
+      const dep = get(d1.cols.DEPTH), tg = /-VOC$/i.test(code) ? 'VOC' : '';
+      const ud = (dep && tg) ? dep + ' ' + tg : (dep || tg);   // 深さが空なら印だけ（点検の直し）
       push(get(d1.cols.VOC_T), get(d1.cols.POINT), ud, 'VOC', get(d1.cols.VOC_W), code, '深度調査');
       push(get(d1.cols.BUN_T), get(d1.cols.POINT), ud, '分析', get(d1.cols.BUN_W), code, '深度調査');
     });

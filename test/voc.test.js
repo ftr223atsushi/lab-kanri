@@ -143,6 +143,30 @@ test('undo_voc_and_bunseki', () => {
   const w = h.ctx.undoRecord('SIN', '深度調査', 'SDFG-WG-0001', '分析', '早川');
   ok(w.ok === true && cell(h, D1, 4, 8) === '', 'WG の分析の取り消し(' + JSON.stringify(w) + ')');
 });
+// ---- 最終点検の直し（opus 11/30）----
+test('点検の直し：深度第1種の取り消しも訂正履歴に残す', () => {
+  const h = env(newBook());
+  scan(h, 'SDFG-V-0001', '受入');
+  scan(h, 'SDFG-V-0001-voc', 'VOC', '田中');
+  const v = h.ctx.undoRecord('SIN', '深度調査', 'SDFG-V-0001-voc', 'VOC', '田中');
+  const log = tab(h, '訂正履歴');
+  const last = log ? log.rows[log.rows.length - 1] : [];
+  ok(v.ok === true && log && last.indexOf('取り消し') >= 0 && last.indexOf('田中') >= 0 && last.join('|').indexOf('SDFG-V-0001-voc') >= 0,
+     '訂正履歴に取り消し・コード・担当が残る(' + JSON.stringify(last) + ')');
+});
+test('点検の直し：V の入れ物を分析で読むと黄色のラベルの案内', () => {
+  const h = env(newBook());
+  const r = scan(h, 'SDFG-V-0001', '分析', '早川');
+  ok(r.ok === false && r.message === '黄色のラベル（…-voc）を読んでください', 'V を分析で(' + r.message + ')');
+});
+test('点検の直し：深さが空の行の VOC は前に空白を付けない', () => {
+  const h = env(newBook());
+  tab(h, D1).rows[1][1] = '';   // 深さ（B 列）を空に
+  tab(h, D1).rows[1][5] = '2026/11/30 10:00';
+  const rows = h.ctx.collectDailyRows_(h.ctx.SpreadsheetApp.openById('SIN'));
+  const r = rows.find(x => x.mode === 'VOC');
+  ok(r && r.ud === 'VOC', '深さが空なら「VOC」だけ(' + JSON.stringify(r && r.ud) + ')');
+});
 // ---- Task 3：深度第1種の読み取り・日報・VOC／重金の文 ----
 test('kentai_voc_reads_both_heads', () => {
   const h = env(newBook());
