@@ -34,7 +34,7 @@
 // ========== バージョン ==========
 // 形式: メジャー.マイナー-yyyyMMdd.HHmm (更新ごとに 0.01 上げ、日時はデプロイ日時)
 // APK 側 (index.html の APP_VERSION) と揃えること
-const APP_VERSION = '3.44-20261129.2350';
+const APP_VERSION = '3.45-20261130.0154';
 
 // ========== アプリの更新案内 ==========
 // ドライブに置いた最新APKの直リンクをここに書く。空なら案内は出ない。
@@ -782,7 +782,14 @@ function resolveByCode_(ss, kind, baseCode) {
 
 // v3.09: 記録メッセージ・日報に出す深度。配管は現地深度(現場の実測)があればそちらを優先し、
 // 無ければ計画深度(採取深度)。他種別は従来どおり resolved.depth (深度調査は計画深度・地下水は空)
+// 3.45：新しい形の現場か（深度第1種タブの C 列の見出しが「VOCコード」）
+function depth1IsNew_(ss) { try { const d = depth1Sheet_(ss); return !!(d && d.isNew); } catch (e) { return false; } }
 function dispDepth_(kind, resolved) {
+  // 3.45：深度調査の土は VOC（V）／重金（新しい形の D）を深さの後ろに付ける（resolved.depthTag）
+  const base = dispDepthBase_(kind, resolved);
+  return (base && resolved.depthTag) ? base + ' ' + resolved.depthTag : base;
+}
+function dispDepthBase_(kind, resolved) {
   // 3.43：種別を問わず現地深度（深度調査の予備を使ったとき shast が入れる）があればそれ
   if (resolved.genchiDepth) return resolved.genchiDepth;
   if (kind === '配管・ピット・盛り土下' && resolved.extra) return resolved.extra;
@@ -911,6 +918,10 @@ function handleScan(spreadsheetId, kind, mode, code, force, overrideWorker, conf
       resolved = resolveByCode_(ss, effectiveKind, parsed.baseCode);
       if (!resolved) {
         return { ok: false, message: 'コード ' + parsed.baseCode + ' が「' + effectiveKind + '」シートに見つかりません' };
+      }
+      // 3.45：深度調査の土の見せ方（V＝VOC・新しい形の D＝重金・今の形は付けない）
+      if (effectiveKind === '深度調査' && !isWater) {
+        resolved.depthTag = parsed.codeType === 'V' ? 'VOC' : (parsed.codeType === 'D' && depth1IsNew_(ss) ? '重金' : '');
       }
     } else {
       const found = findCodeAcrossSheets_(ss, parsed.baseCode);
@@ -1931,7 +1942,7 @@ function getSpreadsheetMeta(spreadsheetId) {
 //    v2.68 で土壌ガス、v2.89 で現地確認を載せた (現場の人が日報で件数を見るため)。
 //  - 行ごとの種別 (kinds) も返す。アプリ側で種別タブと担当者の絞り込みをする。
 //    シートに端末IDは無いので「端末ごと」は「いま選んでいる担当者」で代用している
-const DAILY_REPORT_MODES = ['現地確認', '受入', '風乾', '振り', 'ろか'];
+const DAILY_REPORT_MODES = ['現地確認', '受入', '風乾', '振り', 'ろか', 'VOC', '分析'];   // 3.45：VOC と分析も（ユーザー決定 11/30＝分析は全部載せる）
 const DAILY_REPORT_HEADER = ['地点', '上下/深度/色', '工程', '日時', '担当者', 'コード', 'ラベル印刷'];
 
 /** '2026/09/09 14:51' → '2026-09-09' (読めなければ空) */
@@ -1991,6 +2002,8 @@ function collectDailyRows_(ss) {
       if (w.GENCHI_T) push(get(w.GENCHI_T), point, udWithWater, '現地確認', get(w.GENCHI_W), code, kind);
       push(get(w.UKEIRE), point, udWithWater, '受入', get(w.UKEIRE_W), code, kind);
       push(get(w.FUKAN),  point, udWithWater, '風乾', get(w.FUKAN_W),  code, kind);
+      // 3.45：分析も載せる（ガスの分析日時など。列が無い種別は飛ばす）
+      if (w.BUNSEKI_T) push(get(w.BUNSEKI_T), point, udWithWater, '分析', get(w.BUNSEKI_W), code, kind);
     });
   });
 
@@ -2014,8 +2027,22 @@ function collectDailyRows_(ss) {
       const code = get(c.roka) || get(c.huri);
       if (c.HURI_T) push(get(c.HURI_T), point, color, '振り', get(c.HURI_W), code, '分析検体');
       if (c.ROKA_T) push(get(c.ROKA_T), point, color, 'ろか', get(c.ROKA_W), code, '分析検体');
+      if (c.BUNSEKI_T) push(get(c.BUNSEKI_T), point, color, '分析', get(c.BUNSEKI_W), code, '分析検体');   // 3.45
     });
   });
+
+  // --- 3.45：分析検体・深度第1種タブ：VOC の作業・分析（VOC の土 V…-voc と地下水 WG）---
+  const d1 = depth1Sheet_(ss);
+  if (d1 && d1.sheet.getLastRow() >= 2) {
+    const dv = d1.sheet.getRange(2, 1, d1.sheet.getLastRow() - 1, d1.lastCol).getDisplayValues();
+    dv.forEach(function(r) {
+      const get = function(col) { return (col && col >= 1 && col <= r.length) ? String(r[col - 1] == null ? '' : r[col - 1]).trim() : ''; };
+      const code = get(d1.cols.CODE);
+      const ud = get(d1.cols.DEPTH) + (/-VOC$/i.test(code) ? ' VOC' : '');
+      push(get(d1.cols.VOC_T), get(d1.cols.POINT), ud, 'VOC', get(d1.cols.VOC_W), code, '深度調査');
+      push(get(d1.cols.BUN_T), get(d1.cols.POINT), ud, '分析', get(d1.cols.BUN_W), code, '深度調査');
+    });
+  }
 
   return out;
 }
@@ -2286,7 +2313,9 @@ function getKentaiData(spreadsheetId) {
       vv.slice(1).forEach(function(r) {
         const g = function(n) { const j = ix(n); return j >= 0 ? trim(r[j]) : ''; };
         if (!g('地点')) return;
-        voc.push({ point: g('地点'), depth: g('深度'), code: g('コード'), soroi: g('検体揃い状況') });
+        // 3.45：新しい形は見出し「VOCコード」（V…-voc・WG）。VOC の作業・分析の日時と担当も返す
+        voc.push({ point: g('地点'), depth: g('深度'), code: g('VOCコード') || g('コード'), soroi: g('検体揃い状況'),
+                   vocTime: g('VOC日時'), vocWorker: g('VOC担当'), bunsekiTime: g('分析日時'), bunsekiWorker: g('分析担当') });
       });
     }
 

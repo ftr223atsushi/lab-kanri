@@ -143,6 +143,47 @@ test('undo_voc_and_bunseki', () => {
   const w = h.ctx.undoRecord('SIN', '深度調査', 'SDFG-WG-0001', '分析', '早川');
   ok(w.ok === true && cell(h, D1, 4, 8) === '', 'WG の分析の取り消し(' + JSON.stringify(w) + ')');
 });
+// ---- Task 3：深度第1種の読み取り・日報・VOC／重金の文 ----
+test('kentai_voc_reads_both_heads', () => {
+  const h = env(newBook());
+  scan(h, 'SDFG-V-0001', '受入'); scan(h, 'SDFG-V-0001-voc', 'VOC'); scan(h, 'SDFG-V-0001-voc', '分析', '早川');
+  tab(h, D1).rows[1][5] = '2026/11/30 10:00'; tab(h, D1).rows[1][7] = '2026/11/30 15:00';   // 表示の文字で
+  const v = h.ctx.getKentaiData('SIN').voc;
+  ok(v[0].code === 'SDFG-V-0001-voc' && v[0].vocTime === '2026/11/30 10:00' && v[0].vocWorker === '田中' && v[0].bunsekiTime === '2026/11/30 15:00' && v[0].bunsekiWorker === '早川', '新しい形の voc(' + JSON.stringify(v[0]) + ')');
+  const o = env(oldBook());
+  const w = o.ctx.getKentaiData('SIN').voc;
+  ok(w[0].code === 'SDFG-D-0001' && w[1].code === 'SDFG-WG-0001', '今の形は「コード」(' + JSON.stringify(w) + ')');
+});
+test('daily_has_voc_and_bunseki', () => {
+  const h = env(newBook());
+  const T = '2026/11/30 10:00', T2 = '2026/11/30 15:00';
+  tab(h, D1).rows[1][5] = T; tab(h, D1).rows[1][6] = '田中'; tab(h, D1).rows[1][7] = T2; tab(h, D1).rows[1][8] = '早川';
+  tab(h, D1).rows[3][7] = T2; tab(h, D1).rows[3][8] = '山口';
+  const r = h.ctx.collectDailyRows_(h.ctx.SpreadsheetApp.openById('SIN'));
+  const f = (mode, code) => r.find(x => x.mode === mode && x.code === code);
+  ok(f('VOC', 'SDFG-V-0001-voc') && f('VOC', 'SDFG-V-0001-voc').worker === '田中', 'VOC の作業が載る(' + JSON.stringify(r) + ')');
+  ok(f('分析', 'SDFG-V-0001-voc') && f('分析', 'SDFG-WG-0001') && f('分析', 'SDFG-WG-0001').worker === '山口', 'VOC と WG の分析が載る');
+});
+test('daily_has_old_bunseki_too', () => {
+  const T = '2026/11/30 15:00';
+  const KH = ['区画', '1', '2', '3', '4', '5', '6', '7', '8', '9', '黒', '赤', '青', '種別', '検体揃い状況', '印刷日', 'ろかコード', '振り日時', '振り担当', 'ろか日時', 'ろか担当', '分析日時', '分析担当'];
+  const krow = ['A1', '', '', '', '', '', '', '', '', '', '○', '', '', '', '', '', 'SDFG-L-0001-roka', '', '', '', '', T, '早川'];
+  const GH = ['状態', '地点', 'コード', '採取日時', '採取担当', '受入日時', '受入担当', '分析日時', '分析担当'];
+  const h = env({ SIN: { '件名': KENMEI(), '分析検体': [KH, krow], '土壌ガス': [GH, ['', 'G1', 'SDFG-G-0001', '', '', '2026/11/30 09:00', '田中', T, '山口']] } });
+  const r = h.ctx.collectDailyRows_(h.ctx.SpreadsheetApp.openById('SIN'));
+  ok(r.some(x => x.mode === '分析' && x.code === 'SDFG-L-0001-roka' && x.worker === '早川'), '土の分析（ろかコード）も載る(' + JSON.stringify(r) + ')');
+  ok(r.some(x => x.mode === '分析' && x.code === 'SDFG-G-0001' && x.worker === '山口'), 'ガスの分析も載る');
+  ok(r.some(x => x.mode === '受入' && x.code === 'SDFG-G-0001'), '今までの行もそのまま');
+});
+test('scan_message_voc_heavy', () => {
+  const h = env(newBook());
+  const v = scan(h, 'SDFG-V-0001', '受入'), d = scan(h, 'SDFG-D-0001', '受入');
+  ok(/A1\(1\.00 VOC\)/.test(v.message) && v.depth === '1.00 VOC', '新しい形の V は VOC(' + v.message + ')');
+  ok(/A1\(1\.00 重金\)/.test(d.message) && d.depth === '1.00 重金', '新しい形の D は重金(' + d.message + ')');
+  const o = env(oldBook());
+  const od = scan(o, 'SDFG-D-0001', '受入');
+  ok(/A1\(1\.00\) 担当/.test(od.message) && od.depth === '1.00', '今の形の D は今のまま(' + od.message + ')');
+});
 for (const [name, fn] of tests) {
   try { fn(); } catch (e) { ok(false, name + ' が例外: ' + (e && e.stack || e)); }
 }
