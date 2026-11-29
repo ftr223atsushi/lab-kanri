@@ -601,8 +601,19 @@ function getSiteId_(ss) {
 /**
  * v2ブックであることを確認して現場IDを返す。旧方式なら throw。
  */
+// v3.42+（スキャンを速く・第1段）：現場ID はシートごとに6時間覚える（件名 A12/B12 を毎回読まない）。空は覚えない
+const SITE_ID_CACHE_SEC_ = 21600;
+function getSiteIdCached_(ss) {
+  const key = 'lk_site_' + ss.getId();
+  let cache = null;
+  try { cache = CacheService.getScriptCache(); const hit = cache.get(key); if (hit) return hit; } catch (e) {}
+  const v = getSiteId_(ss);
+  if (v && cache) { try { cache.put(key, v, SITE_ID_CACHE_SEC_); } catch (e) {} }
+  return v;
+}
+
 function getSiteIdOrThrow_(ss) {
-  const siteId = getSiteId_(ss);
+  const siteId = getSiteIdCached_(ss);
   if (!siteId) {
     throw new Error('このブックは旧方式です (件名B12に現場IDがありません)。旧アプリ「shast LAB」を使ってください');
   }
