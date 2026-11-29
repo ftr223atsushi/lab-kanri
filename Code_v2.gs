@@ -140,7 +140,8 @@ const CODE_TYPE_TO_KIND = {
   'H': '配管・ピット・盛り土下',
   'D': '深度調査',
   'WG': '深度調査',   // 地下水ガラス (第1種) — 深度調査シートに同居
-  'WP': '深度調査'    // 地下水ポリ (第2種3種)
+  'WP': '深度調査',   // 地下水ポリ (第2種3種)
+  'V': '深度調査'     // 3.45：VOC の土の入れ物（picker v4.04 の新しい形）— 深度調査シートに同居・風乾もろ過もない
 };
 
 // 地下水 (WG/WP) はモード制限 (風乾なし)
@@ -642,7 +643,7 @@ function parseCodeV2(code) {
   const s = String(code || '').trim();
   const up = s.toUpperCase();
   // v2形式
-  let m = up.match(/^([A-Z]{4})-(WG|WP|[SGHDL])-(\d{4})(?:-(HURI|ROKA))?$/);
+  let m = up.match(/^([A-Z]{4})-(WG|WP|[SGHDLV])-(\d{4})(?:-(HURI|ROKA|VOC))?$/);   // 3.45：V と -voc
   if (m) {
     return {
       format: 'v2',
@@ -932,6 +933,10 @@ function handleScan(spreadsheetId, kind, mode, code, force, overrideWorker, conf
     }
 
     // availableModes チェック (地下水はさらに制限)
+    // 3.45：VOC の土の入れ物（V）は風乾・振り・ろかが無い（黄色のラベル -voc を VOC・分析で読む）
+    if (parsed.codeType === 'V' && ['風乾', '振り', 'ろか'].indexOf(effectiveMode) >= 0) {
+      return { ok: false, message: 'VOC の土は風乾・ろ過がありません' };
+    }
     let allowedModes = isWater ? WATER_AVAILABLE_MODES : kc.availableModes;
     // 分離構成のガス: 受入・分析はラボ記録へ。削孔は上で拒否済み → 採取(現地確認)/受入/分析
     if (labSheet && effectiveKind === '土壌ガス' && !isWater) {
