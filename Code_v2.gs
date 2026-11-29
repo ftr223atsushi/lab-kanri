@@ -747,6 +747,36 @@ function resolveWorkCols_(sheet, kc) {
  * 実データシートのコード列で直接行を引く (v2の1回引き)。
  * @return {Object|null} { row, sheet, cols, point, ud, depth, status, extra } または null
  */
+// v3.42+（スキャンを速く・第1段）：「コード→何行目か」をシートごと・種別ごとに6時間覚える。
+// コード列だけを2行目から読み、大文字にしたコード→行番号（同じコードが2つあれば上の行＝今までの探し方と同じ）。
+// rebuild=true で読み直す。100KB を超えそうなら覚えずに返すだけ（毎回その場で作る＝今までと同じ重さ）
+const CODE_ROWS_CACHE_SEC_ = 21600;
+const CODE_ROWS_CACHE_MAX_ = 90000;
+function codeRowMap_(sheet, codeCol, key, rebuild) {
+  let cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) {}
+  if (!rebuild && cache) {
+    try { const hit = cache.get(key); if (hit) return JSON.parse(hit); } catch (e) {}
+  }
+  const map = {};
+  const lastRow = sheet.getLastRow();
+  if (lastRow >= 2 && codeCol >= 1) {
+    const vals = sheet.getRange(2, codeCol, lastRow - 1, 1).getDisplayValues();
+    for (let i = 0; i < vals.length; i++) {
+      const c = String(vals[i][0] == null ? '' : vals[i][0]).trim().toUpperCase();
+      if (c && !Object.prototype.hasOwnProperty.call(map, c)) map[c] = i + 2;
+    }
+  }
+  if (cache) {
+    try {
+      const json = JSON.stringify(map);
+      if (json.length < CODE_ROWS_CACHE_MAX_) cache.put(key, json, CODE_ROWS_CACHE_SEC_);
+      else cache.remove(key);
+    } catch (e) {}
+  }
+  return map;
+}
+
 function resolveByCode_(ss, kind, baseCode) {
   const kc = KIND_CONFIG[kind];
   if (!kc) throw new Error('未対応の種別: ' + kind);
@@ -756,24 +786,27 @@ function resolveByCode_(ss, kind, baseCode) {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return null;
 
+  // 見出し（列の位置）は覚えずに毎回読む（picker が列を足しても違う列に書かないため）
   const cols = resolveWorkCols_(sheet, kc);
   let maxCol = 1;
   Object.keys(cols).forEach(function(k) {
     if (k !== '__lastCol' && cols[k] > maxCol) maxCol = cols[k];
   });
   maxCol = Math.min(Math.max(maxCol, cols.__lastCol), sheet.getMaxColumns());
-  const disp = sheet.getRange(2, 1, lastRow - 1, maxCol).getDisplayValues();
   const target = String(baseCode).trim().toUpperCase();
+  const key = 'lk_rows_' + ss.getId() + '_' + kind;
 
-  for (let i = 0; i < disp.length; i++) {
-    const r = disp[i];
+  // 覚えた行の1行だけを読む。読んだ行のコードが違えば（行の挿入・並べ替え）null
+  const readRow = function(map) {
+    const row = map[target];
+    if (!row || row < 2 || row > lastRow) return null;
+    const r = sheet.getRange(row, 1, 1, maxCol).getDisplayValues()[0];
     const cell = function(col) {
       return (col && col >= 1 && col <= r.length) ? String(r[col - 1]).trim() : '';
     };
-    const codeVal = cell(cols.CODE).toUpperCase();
-    if (codeVal !== target) continue;
+    if (cell(cols.CODE).toUpperCase() !== target) return null;
     return {
-      row: i + 2,
+      row: row,
       sheet: sheet,
       cols: cols,
       point:  cell(cols.POINT),
@@ -783,8 +816,11 @@ function resolveByCode_(ss, kind, baseCode) {
       extra:  kc.extraCol ? cell(cols[kc.extraCol]) : '',
       suiji:  cols.SUIJI ? cell(cols.SUIJI) : ''
     };
-  }
-  return null;
+  };
+  const hit = readRow(codeRowMap_(sheet, cols.CODE, key, false));
+  if (hit) return hit;
+  // 表に無い・行がずれた → 表を作り直して1回だけやり直す（picker が足した行・行の挿入）
+  return readRow(codeRowMap_(sheet, cols.CODE, key, true));
 }
 
 // v3.09: 記録メッセージ・日報に出す深度。配管は現地深度(現場の実測)があればそちらを優先し、
