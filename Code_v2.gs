@@ -500,7 +500,7 @@ function doPostAction_(action, p, respond) {
       case 'handleScan':
         return respond(handleScan(
           p.spreadsheetId, p.kind, p.mode, p.code,
-          !!p.force, p.overrideWorker || '', !!p.confirmDeleted
+          !!p.force, p.overrideWorker || '', !!p.confirmDeleted, p.reqId
         ));
 
       case 'savePickupExtra':
@@ -895,11 +895,20 @@ function getChanges(spreadsheetId, since) {
 }
 
 // 3つの入口：本体（…Core_）を呼んで、書けたら控えに足す。答えはそのまま返す
-function handleScan(spreadsheetId, kind, mode, code, force, overrideWorker, confirmDeleted) {
+// reqId（端末が1件ごとに付ける番号・英数字と - だけ・64字まで）があれば、成功の答えを6時間覚え、
+// 同じ reqId の送り直しには書かずに1回目の答えを返す（送り直しで「記録済み」の警告を出さない）。失敗の答えは覚えない
+const SCAN_REQ_SEC_ = 21600;
+function handleScan(spreadsheetId, kind, mode, code, force, overrideWorker, confirmDeleted, reqId) {
+  const rid = (typeof reqId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(reqId)) ? reqId : '';
+  let cache = null;
+  if (rid) {
+    try { cache = CacheService.getScriptCache(); const hit = cache.get('lk_req_' + rid); if (hit) return JSON.parse(hit); } catch (e) {}
+  }
   const res = handleScanCore_(spreadsheetId, kind, mode, code, force, overrideWorker, confirmDeleted);
   if (res && res.ok === true) {
     changeLogAppend_(spreadsheetId, { code: String(res.code || code || '').trim().toUpperCase(), kind: res.kind || '分析検体',
       mode: res.mode || mode, value: res.time || new Date().toISOString(), worker: res.worker || overrideWorker });
+    if (rid && cache) { try { cache.put('lk_req_' + rid, JSON.stringify(res), SCAN_REQ_SEC_); } catch (e) {} }
   }
   return res;
 }

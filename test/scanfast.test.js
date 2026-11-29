@@ -165,6 +165,40 @@ test('changes_no_sheet_open', () => {
   ok(h.calls.openById === n, 'getChanges はシートを開かない');
 });
 
+// ---- Task 4：送り直しの印 reqId ----
+test('reqid_second_returns_first', () => {
+  const h = fastEnv(BASE());
+  const a = scan(h, 'TEDC-S-0001', '受入', 'r1');
+  const t1 = cellOf(h, 2, UK);
+  const b = scan(h, 'TEDC-S-0001', '受入', 'r1');
+  ok(a.ok === true && b.ok === true && JSON.stringify(a) === JSON.stringify(b), '2回目は1回目と同じ成功の答え(' + JSON.stringify(b) + ')');
+  ok(cellOf(h, 2, UK) === t1, '日時のセルは1回目のまま');
+  ok(changes(h, 0).changes.length === 1, '控えは1件だけ');
+  const via = harness.post(h, { action: 'handleScan', spreadsheetId: 'SIN', code: 'TEDC-S-0001', mode: '受入', overrideWorker: '田中', reqId: 'r1' });
+  ok(!via || via.ok !== false || !/記録済み/.test(String(via.message || '')), 'doPost からの reqId も効く(' + JSON.stringify(via) + ')');
+});
+test('reqid_failure_not_cached', () => {
+  const h = fastEnv(BASE());
+  const a = scan(h, 'TEDC-S-0010', '受入', 'r2');
+  ok(a.ok === false, '見つからない');
+  sheetOf(h, '表層土壌').rows.push(ROW('B1-1', '上', 'TEDC-S-0010'));
+  const b = scan(h, 'TEDC-S-0010', '受入', 'r2');
+  ok(b.ok === true, '失敗は覚えないので、行を足したあと同じ reqId で記録できる(' + JSON.stringify(b) + ')');
+});
+test('reqid_absent_unchanged', () => {
+  const h = fastEnv(BASE());
+  scan(h, 'TEDC-S-0001');
+  const b = scan(h, 'TEDC-S-0001');
+  ok(b.ok === false && /記録済み/.test(b.message), 'reqId なしの2回目は今と同じ記録済み(' + JSON.stringify(b) + ')');
+});
+test('reqid_bad_ignored', () => {
+  const h = fastEnv(BASE());
+  scan(h, 'TEDC-S-0001', '受入', 'a b/<>');
+  const b = scan(h, 'TEDC-S-0001', '受入', 'a b/<>');
+  ok(b.ok === false && /記録済み/.test(b.message), '形の悪い reqId は無いものとして扱う(' + JSON.stringify(b) + ')');
+  ok(h.ctx.CacheService.getScriptCache().get('lk_req_a b/<>') == null, '覚えない');
+});
+
 for (const [name, fn] of tests) {
   try { fn(); } catch (e) { ok(false, name + ' が例外: ' + (e && e.stack || e)); }
 }
