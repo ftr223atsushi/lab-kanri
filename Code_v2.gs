@@ -787,9 +787,6 @@ function resolveByCode_(ss, kind, baseCode) {
   const sheet = getKindSheet_(ss, kind);
   if (!sheet) throw new Error('「' + kind + '」シートが見つかりません');
 
-  const lastRow = sheet.getLastRow();
-  if (lastRow < 2) return null;
-
   // 見出し（列の位置）は覚えずに毎回読む（picker が列を足しても違う列に書かないため）
   const cols = resolveWorkCols_(sheet, kc);
   let maxCol = 1;
@@ -800,11 +797,13 @@ function resolveByCode_(ss, kind, baseCode) {
   const target = String(baseCode).trim().toUpperCase();
   const key = 'lk_rows_' + ss.getId() + '_' + kind;
 
-  // 覚えた行の1行だけを読む。読んだ行のコードが違えば（行の挿入・並べ替え）null
+  // 覚えた行の1行だけを読む。読んだ行のコードが違えば（行の挿入・並べ替え・行が消えて表の外）null。
+  // 通常の道では最後の行を数えない（11/29 測定：1回約0.07秒）。表を作り直すとき（codeRowMap_）だけ数える
   const readRow = function(map) {
     const row = map[target];
-    if (!row || row < 2 || row > lastRow) return null;
-    const r = sheet.getRange(row, 1, 1, maxCol).getDisplayValues()[0];
+    if (!row || row < 2) return null;
+    let r;
+    try { r = sheet.getRange(row, 1, 1, maxCol).getDisplayValues()[0]; } catch (e) { return null; }
     const cell = function(col) {
       return (col && col >= 1 && col <= r.length) ? String(r[col - 1]).trim() : '';
     };
@@ -837,13 +836,16 @@ function dispDepth_(kind, resolved) {
 // ========== v3.42+（スキャンを速く・第1段）：変更の控え ==========
 // lab-kanri がシートに書いたもの（スキャンの記録・取り消し・追加入力）を、シートごとに番号つきで控える。
 // 端末（第2段 3.43）は getChanges で「番号 since より後」だけを聞いて手元の一覧を新しくする。
-// 番号＝ScriptProperties lk_seq_<シートID>（ScriptLock の中で+1）。控え＝CacheService lk_chg_<シートID>
-// （{first, items} の JSON・最新300件・6時間）。鍵が取れない・壊れたときは控えを消す＝次の getChanges が reset
+// 控え＝CacheService lk_chg_<シートID> に {seq, first, items}（最新300件・6時間）。番号も控えの中に持つ
+// （11/29 測定：設定の保存 ScriptProperties の読み書きが1件約0.13秒かかったので使わない）。
+// 控えが無い・壊れたときは、時刻（ミリ秒）を番号の始まりにして新しい控えを始める＝古い番号の端末は必ず reset になる
 const CHANGE_LOG_MAX_ = 300;
 const CHANGE_LOG_SEC_ = 21600;
 const CHANGE_LOG_LOCK_MS_ = 500;   // スキャンを待たせない：全体の鍵は最大0.5秒だけ待つ（担当者の追加などが長く持つことがある）
-// 鍵が取れない・壊れたとき：控えに {broken:true} を置く＝getChanges は reset。次に控えに足すときは番号を1つ飛ばして
-// 新しい控えを始める（古い番号を持つ端末が必ず reset になるように）
+function changeLogNew_() { const base = Date.now(); return { seq: base, first: base + 1, items: [] }; }
+function changeLogRead_(cache, key) {
+  try { const log = JSON.parse(cache.get(key) || 'null'); return (log && typeof log === 'object') ? log : null; } catch (e) { return null; }
+}
 function changeLogAppend_(ssId, entry) {
   const key = 'lk_chg_' + ssId;
   let cache = null;
@@ -853,17 +855,13 @@ function changeLogAppend_(ssId, entry) {
   try {
     lock = LockService.getScriptLock();
     if (!lock.tryLock(CHANGE_LOG_LOCK_MS_)) { lock = null; markBroken(); return; }
-    const props = PropertiesService.getScriptProperties();
-    const prev = Number(props.getProperty('lk_seq_' + ssId) || 0);
-    let log = null;
-    try { log = JSON.parse(cache.get(key) || 'null'); } catch (e3) { log = null; }
-    const fresh = !log || log.broken || !Array.isArray(log.items);
-    const seq = (fresh && prev > 0) ? prev + 2 : prev + 1;   // 控えが途切れていたら1つ飛ばす
-    props.setProperty('lk_seq_' + ssId, String(seq));
-    if (fresh) log = { first: seq, items: [] };
+    let log = changeLogRead_(cache, key);
+    if (!log || log.broken || !Array.isArray(log.items) || !(log.seq > 0)) log = changeLogNew_();
+    const seq = log.seq + 1;
     log.items.push({ seq: seq, t: entry.t || new Date().toISOString(), code: String(entry.code || ''), kind: String(entry.kind || ''),
                      mode: String(entry.mode || ''), value: String(entry.value == null ? '' : entry.value), worker: String(entry.worker || '') });
     while (log.items.length > CHANGE_LOG_MAX_) log.items.shift();
+    log.seq = seq;
     log.first = log.items[0].seq;
     cache.put(key, JSON.stringify(log), CHANGE_LOG_SEC_);
   } catch (e) {
@@ -873,25 +871,25 @@ function changeLogAppend_(ssId, entry) {
   }
 }
 
-// 番号 since より後の変更。{ok, seq, changes:[…]} か {ok, seq, reset:true}（控えが無い・壊れた・古すぎる・since が先）
-// しばらく使われずに控えが消えていたら、空の控え（first＝seq＋1）を作り直して reset を返す（毎回 reset にしない）
+// 番号 since より後の変更。{ok, seq, changes:[…]} か {ok, seq, reset:true}（控えが無い・壊れた・古すぎる・since が先）。
+// reset のときの seq は「全部取り直したあと、次に聞くときの since」。控えが無ければ新しく作ってその番号を返す
+// （使われていない現場で毎回 reset にしない）。壊れた印のときは seq 0（次の書き込みで新しい控えになるまで reset が続く）
 function getChanges(spreadsheetId, since) {
   const ssId = String(spreadsheetId || '');
   const n = Number(since);
   const key = 'lk_chg_' + ssId;
-  let seq = 0, log = null, cache = null;
-  try { seq = Number(PropertiesService.getScriptProperties().getProperty('lk_seq_' + ssId) || 0); } catch (e) {}
-  try { cache = CacheService.getScriptCache(); log = JSON.parse(cache.get(key) || 'null'); } catch (e) { log = null; }
-  if (!ssId || !(n >= 0) || Math.floor(n) !== n || n > seq) return { ok: true, seq: seq, reset: true };
-  if (seq === 0) return { ok: true, seq: 0, changes: [] };
-  if (log && log.broken) return { ok: true, seq: seq, reset: true };
-  if (!log || !Array.isArray(log.items)) {
-    if (cache) { try { cache.put(key, JSON.stringify({ first: seq + 1, items: [] }), CHANGE_LOG_SEC_); } catch (e) {} }
-    return { ok: true, seq: seq, reset: true };
+  let cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) { return { ok: true, seq: 0, reset: true }; }
+  let log = changeLogRead_(cache, key);
+  if (log && log.broken) return { ok: true, seq: 0, reset: true };
+  if (!log || !Array.isArray(log.items) || !(log.seq > 0)) {
+    log = changeLogNew_();
+    try { cache.put(key, JSON.stringify(log), CHANGE_LOG_SEC_); } catch (e) {}
+    return { ok: true, seq: log.seq, reset: true };
   }
-  if (n === seq) return { ok: true, seq: seq, changes: [] };
-  if (n < log.first - 1) return { ok: true, seq: seq, reset: true };
-  return { ok: true, seq: seq, changes: log.items.filter(function(it) { return it.seq > n; }) };
+  if (!ssId || !(n >= 0) || Math.floor(n) !== n || n > log.seq || n < log.first - 1) return { ok: true, seq: log.seq, reset: true };
+  if (n === log.seq) return { ok: true, seq: log.seq, changes: [] };
+  return { ok: true, seq: log.seq, changes: log.items.filter(function(it) { return it.seq > n; }) };
 }
 
 // 3つの入口：本体（…Core_）を呼んで、書けたら控えに足す。答えはそのまま返す

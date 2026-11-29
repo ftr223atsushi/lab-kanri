@@ -95,66 +95,80 @@ const PIPE_HDR = ['状態', '地点', '深度', 'コード', '採取日時', '�
 const pipeEnv = () => harness.build({ books: { SIN: { '件名': KENMEI(), '表層土壌': [HDR].concat(BASE()),
   '配管・ピット・盛り土下': [PIPE_HDR, ['', 'P1', '0.5', 'TEDC-H-0001', '', '', '', '', '', '', '']] } } });
 const changes = (h, since) => h.ctx.getChanges('SIN', since);
+// 番号は時刻から始まる大きな値（11/29 の直し）。base＝最初に聞いたときの番号（全部取り直しの印つき）
+const baseOf = (h) => { const r = changes(h, 0); ok(r.reset === true && r.seq > 0, '初めて聞くと reset と始まりの番号(' + JSON.stringify(r) + ')'); return r.seq; };
 test('changes_after_scan', () => {
   const h = fastEnv(BASE());
+  const b = baseOf(h);
+  ok(changes(h, b).reset !== true && changes(h, b).changes.length === 0, '始まりの番号からは空');
   scan(h, 'TEDC-S-0001');
-  const c1 = changes(h, 0);
-  ok(c1.ok === true && c1.seq === 1 && c1.changes.length === 1, '1件目(' + JSON.stringify(c1) + ')');
+  const c1 = changes(h, b);
+  ok(c1.ok === true && c1.seq === b + 1 && c1.changes.length === 1, '1件目(' + JSON.stringify(c1) + ')');
   const e = c1.changes[0] || {};
-  ok(e.seq === 1 && e.code === 'TEDC-S-0001' && e.mode === '受入' && e.worker === '田中' && e.kind === '表層土壌' && !!e.value && !!e.t, '控えの中身(' + JSON.stringify(e) + ')');
+  ok(e.seq === b + 1 && e.code === 'TEDC-S-0001' && e.mode === '受入' && e.worker === '田中' && e.kind === '表層土壌' && !!e.value && !!e.t, '控えの中身(' + JSON.stringify(e) + ')');
   scan(h, 'TEDC-S-0002');
-  const c2 = changes(h, 1);
-  ok(c2.seq === 2 && c2.changes.length === 1 && c2.changes[0].code === 'TEDC-S-0002', '番号1より後は2件目だけ(' + JSON.stringify(c2) + ')');
-  ok(changes(h, 2).changes.length === 0 && changes(h, 2).reset !== true, '最新までなら空');
+  const c2 = changes(h, b + 1);
+  ok(c2.seq === b + 2 && c2.changes.length === 1 && c2.changes[0].code === 'TEDC-S-0002', '1件目より後は2件目だけ(' + JSON.stringify(c2) + ')');
+  ok(changes(h, b + 2).changes.length === 0 && changes(h, b + 2).reset !== true, '最新までなら空');
   scan(h, 'TEDC-S-0001');   // 記録済み＝書かない
-  ok(changes(h, 2).changes.length === 0, '書かなかったスキャンは控えに入らない');
+  ok(changes(h, b + 2).changes.length === 0, '書かなかったスキャンは控えに入らない');
 });
 test('changes_undo_and_extra', () => {
   const h = pipeEnv();
+  const b = baseOf(h);
   scan(h, 'TEDC-S-0001');
   const u = h.ctx.undoRecord('SIN', '表層土壌', 'TEDC-S-0001', '受入', '田中');
   ok(u.ok === true, '取り消し(' + JSON.stringify(u) + ')');
-  const c = changes(h, 1);
+  const c = changes(h, b + 1);
   ok(c.changes.length === 1 && c.changes[0].code === 'TEDC-S-0001' && c.changes[0].mode === '受入' && c.changes[0].value === '', '取り消しは値が空(' + JSON.stringify(c) + ')');
   const x = h.ctx.savePickupExtra('SIN', '配管・ピット・盛り土下', 'TEDC-H-0001', '0.8', '', '田中');
   ok(x.ok === true, '追加入力(' + JSON.stringify(x) + ')');
-  const c2 = changes(h, 2);
+  const c2 = changes(h, b + 2);
   ok(c2.changes.length === 1 && c2.changes[0].mode === 'extra' && c2.changes[0].code === 'TEDC-H-0001' && c2.changes[0].value === x.written, '追加入力は mode extra(' + JSON.stringify(c2) + ')');
 });
 test('changes_reset', () => {
   const h = fastEnv(BIG(5));
+  const b = baseOf(h);
   scan(h, 'TEDC-S-0001');
   h.ctx.CacheService.getScriptCache().remove('lk_chg_SIN');
-  ok(changes(h, 0).reset === true, '控えが消えたら reset');
-  ok(changes(h, 99).reset === true, 'since が大きすぎたら reset');
+  ok(changes(h, b + 1).reset === true, '控えが消えたら reset');
+  const h1 = fastEnv(BIG(5));
+  const b1 = baseOf(h1);
+  ok(changes(h1, b1 + 99).reset === true, 'since が先すぎたら reset');
   const h2 = fastEnv(BIG(301));
+  const b2 = baseOf(h2);
   for (let i = 1; i <= 301; i++) scan(h2, 'TEDC-S-' + String(i).padStart(4, '0'));
-  ok(changes(h2, 0).reset === true, '301件のあと 0 から＝最初の1件が消えたので reset');
-  ok(changes(h2, 1).reset !== true && changes(h2, 1).changes.length === 300, '1 から＝残っている300件(' + changes(h2, 1).changes.length + ')');
-  ok(changes(h2, 100).changes.length === 201, '100 から＝201件');
+  ok(changes(h2, b2).reset === true, '301件のあと base から＝最初の1件が消えたので reset');
+  ok(changes(h2, b2 + 1).reset !== true && changes(h2, b2 + 1).changes.length === 300, 'base+1 から＝残っている300件(' + changes(h2, b2 + 1).changes.length + ')');
+  ok(changes(h2, b2 + 100).changes.length === 201, 'base+100 から＝201件');
 });
 test('changes_lock_busy', () => {
   const h = fastEnv(BASE());
+  const b = baseOf(h);
   scan(h, 'TEDC-S-0001');
   h.lockBusy = true;
   const r = scan(h, 'TEDC-S-0002');
   h.lockBusy = false;
   ok(r.ok === true, '鍵が取れなくてもスキャンは成功(' + JSON.stringify(r) + ')');
-  ok(changes(h, 1).reset === true, '控えに足せなかったら次は reset');
-  ok(changes(h, 1).reset === true, '壊れた印は次のスキャンまで残る（ほかの端末も reset になる）');
+  ok(changes(h, b + 1).reset === true, '控えに足せなかったら次は reset');
+  ok(changes(h, b + 1).reset === true, '壊れた印は次の書き込みまで残る（ほかの端末も reset になる）');
+  h.clock.advance(1000);
   scan(h, 'TEDC-S-0003');
-  const c = changes(h, 1);
-  ok(c.reset === true && c.seq === 3, '次の控えは番号を1つ飛ばす＝古い番号の端末は reset(' + JSON.stringify(c) + ')');
-  ok(changes(h, 3).changes.length === 0 && changes(h, 2).changes.length === 1, '取り直したあとは続きが取れる');
+  const c = changes(h, b + 1);
+  ok(c.reset === true && c.seq > b + 2, '次の控えは新しい番号で始まる＝古い番号の端末は reset(' + JSON.stringify(c) + ')');
+  ok(changes(h, c.seq).changes.length === 0 && changes(h, c.seq - 1).changes.length === 1, '取り直したあとは続きが取れる');
 });
 test('changes_idle_expired', () => {
   const h = fastEnv(BASE());
+  const b = baseOf(h);
   scan(h, 'TEDC-S-0001');
   h.ctx.CacheService.getScriptCache().remove('lk_chg_SIN');   // 6時間たって消えた
-  ok(changes(h, 1).reset === true, '消えたら1回は reset');
-  ok(changes(h, 1).reset !== true && changes(h, 1).changes.length === 0, '作り直したので次からは reset にならない');
+  h.clock.advance(1000);
+  const r = changes(h, b + 1);
+  ok(r.reset === true && r.seq > b + 1, '消えたら1回は reset と新しい始まりの番号(' + JSON.stringify(r) + ')');
+  ok(changes(h, r.seq).reset !== true && changes(h, r.seq).changes.length === 0, '作り直したので次からは reset にならない');
   scan(h, 'TEDC-S-0002');
-  const c = changes(h, 1);
+  const c = changes(h, r.seq);
   ok(c.reset !== true && c.changes.length === 1 && c.changes[0].code === 'TEDC-S-0002', '続きが取れる(' + JSON.stringify(c) + ')');
 });
 test('changes_no_sheet_open', () => {
@@ -173,7 +187,8 @@ test('reqid_second_returns_first', () => {
   const b = scan(h, 'TEDC-S-0001', '受入', 'r1');
   ok(a.ok === true && b.ok === true && JSON.stringify(a) === JSON.stringify(b), '2回目は1回目と同じ成功の答え(' + JSON.stringify(b) + ')');
   ok(cellOf(h, 2, UK) === t1, '日時のセルは1回目のまま');
-  ok(changes(h, 0).changes.length === 1, '控えは1件だけ');
+  const lg = changes(h, 0).seq;
+  ok(changes(h, lg - 1).changes.length === 1 && changes(h, lg - 2).reset === true, '控えは1件だけ');
   const via = harness.post(h, { action: 'handleScan', spreadsheetId: 'SIN', code: 'TEDC-S-0001', mode: '受入', overrideWorker: '田中', reqId: 'r1' });
   ok(!via || via.ok !== false || !/記録済み/.test(String(via.message || '')), 'doPost からの reqId も効く(' + JSON.stringify(via) + ')');
 });
@@ -197,6 +212,24 @@ test('reqid_bad_ignored', () => {
   const b = scan(h, 'TEDC-S-0001', '受入', 'a b/<>');
   ok(b.ok === false && /記録済み/.test(b.message), '形の悪い reqId は無いものとして扱う(' + JSON.stringify(b) + ')');
   ok(h.ctx.CacheService.getScriptCache().get('lk_req_a b/<>') == null, '覚えない');
+});
+
+// ---- 測った結果の直し（11/29）：控えに設定の保存（ScriptProperties）を使わない・通常の道で最後の行を数えない ----
+test('fast_no_properties_in_scan', () => {
+  const h = fastEnv(BASE());
+  scan(h, 'TEDC-S-0001');
+  const g = h.calls.propGet, st = h.calls.propSet;
+  scan(h, 'TEDC-S-0002');
+  ok(h.calls.propGet === g && h.calls.propSet === st, 'スキャンで設定の保存を読み書きしない（1回約0.13秒）(' + (h.calls.propGet - g) + '/' + (h.calls.propSet - st) + ')');
+  ok(changes(h, changes(h, 0).seq - 1).changes.length === 1, '控えは今まで通り取れる');
+});
+test('fast_no_lastrow_when_known', () => {
+  const h = fastEnv(BIG(10));
+  scan(h, 'TEDC-S-0001');
+  const sh = sheetOf(h, '表層土壌'), orig = sh.getLastRow.bind(sh); let n = 0;
+  sh.getLastRow = () => { n++; return orig(); };
+  ok(scan(h, 'TEDC-S-0005').ok === true, '覚えた行で記録');
+  ok(n === 0, '覚えた行がある通常の道では最後の行を数えない(' + n + ')');
 });
 
 for (const [name, fn] of tests) {
