@@ -577,7 +577,8 @@ function license_siteTitles_(sites) {
 const LICENSE_SHEET_ACTIONS_ = {
   handleScan: true, savePickupExtra: true, undoRecord: true, getSpreadsheetMeta: true,
   getDailyReportData: true, listDailyReportDates: true, getKentaiData: true, getSaishuAll: true,
-  getLabelSiteName: true, setLabelSiteName: true, getLabelPrinted: true, markCodeLabelPrinted: true
+  getLabelSiteName: true, setLabelSiteName: true, getLabelPrinted: true, markCodeLabelPrinted: true,
+  getChanges: true   // v3.42+ 変更の控え（シートは開かないが、そのシートの差分なので置き場所の確認は要る）
 };
 // シートに行を足す action（シートごとの順番待ち lk_<シートID> を丸ごと通す）
 // v3.35 Task 12d: handleScan は外した。スキャンは見つけた行のセルに書くだけで、同じコードを2台が同時に読んでも

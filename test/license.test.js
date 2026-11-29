@@ -1379,12 +1379,15 @@ test('handleScan_takes_no_flag_and_no_scriptlock', () => {
   const puts = [];
   const c = h.ctx.CacheService.getScriptCache(), op = c.put;
   c.put = (k, v, sec) => { puts.push(k); return op(k, v, sec); };
+  const lockWaits = [], lk = h.ctx.LockService.getScriptLock(), otl = lk.tryLock.bind(lk);
+  lk.tryLock = (ms) => { lockWaits.push(ms); return otl(ms); };
   for (const round of [1, 2]) {   // 1回目＝判定あり・2回目＝通過札
     zeroCalls(h); puts.length = 0;
     const mode = round === 1 ? '振り' : 'ろか';
     const r = gpost(h, SCAN('TEDC-L-0001', mode));
     ok(r.ok === true && r.message.indexOf(mode + ' 記録完了') === 0, round + '回目：記録できる(' + JSON.stringify(r) + ')');
-    ok(h.calls.tryLock === 0 && h.calls.releaseLock === 0 && h.calls.waitLock === 0, round + '回目：ScriptLock を取らない(' + JSON.stringify(h.calls) + ')');
+    // v3.42+：変更の控えの番号だけ、全体の鍵を最大0.5秒だけ待って1回取る（長く待つ waitLock・札・sleep は無い）
+    ok(h.calls.tryLock <= 1 && h.calls.releaseLock === h.calls.tryLock && h.calls.waitLock === 0 && lockWaits.every(ms => ms <= 500), round + '回目：ScriptLock は短く1回だけ(' + JSON.stringify(h.calls) + ' 待ち ' + lockWaits + ')');
     ok(puts.indexOf('lk_SIN') < 0 && h.calls.sleep === 0, round + '回目：札 lk_SIN を立てず待たない(' + puts + ')');
   }
   const row = zenTab(h).rows[1];

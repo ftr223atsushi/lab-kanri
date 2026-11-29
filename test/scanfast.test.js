@@ -90,6 +90,81 @@ test('rows_same_answers', () => {
   ok(keys(d) === '["ok","message"]' && d.message === 'コード TEDC-S-0099 が「表層土壌」シートに見つかりません', '見つからない答えの形(' + JSON.stringify(d) + ')');
 });
 
+// ---- Task 3：変更の控えと getChanges ----
+const PIPE_HDR = ['状態', '地点', '深度', 'コード', '採取日時', '採取担当', '受入日時', '受入担当', '風乾日時', '風乾担当', '現地深度'];
+const pipeEnv = () => harness.build({ books: { SIN: { '件名': KENMEI(), '表層土壌': [HDR].concat(BASE()),
+  '配管・ピット・盛り土下': [PIPE_HDR, ['', 'P1', '0.5', 'TEDC-H-0001', '', '', '', '', '', '', '']] } } });
+const changes = (h, since) => h.ctx.getChanges('SIN', since);
+test('changes_after_scan', () => {
+  const h = fastEnv(BASE());
+  scan(h, 'TEDC-S-0001');
+  const c1 = changes(h, 0);
+  ok(c1.ok === true && c1.seq === 1 && c1.changes.length === 1, '1件目(' + JSON.stringify(c1) + ')');
+  const e = c1.changes[0] || {};
+  ok(e.seq === 1 && e.code === 'TEDC-S-0001' && e.mode === '受入' && e.worker === '田中' && e.kind === '表層土壌' && !!e.value && !!e.t, '控えの中身(' + JSON.stringify(e) + ')');
+  scan(h, 'TEDC-S-0002');
+  const c2 = changes(h, 1);
+  ok(c2.seq === 2 && c2.changes.length === 1 && c2.changes[0].code === 'TEDC-S-0002', '番号1より後は2件目だけ(' + JSON.stringify(c2) + ')');
+  ok(changes(h, 2).changes.length === 0 && changes(h, 2).reset !== true, '最新までなら空');
+  scan(h, 'TEDC-S-0001');   // 記録済み＝書かない
+  ok(changes(h, 2).changes.length === 0, '書かなかったスキャンは控えに入らない');
+});
+test('changes_undo_and_extra', () => {
+  const h = pipeEnv();
+  scan(h, 'TEDC-S-0001');
+  const u = h.ctx.undoRecord('SIN', '表層土壌', 'TEDC-S-0001', '受入', '田中');
+  ok(u.ok === true, '取り消し(' + JSON.stringify(u) + ')');
+  const c = changes(h, 1);
+  ok(c.changes.length === 1 && c.changes[0].code === 'TEDC-S-0001' && c.changes[0].mode === '受入' && c.changes[0].value === '', '取り消しは値が空(' + JSON.stringify(c) + ')');
+  const x = h.ctx.savePickupExtra('SIN', '配管・ピット・盛り土下', 'TEDC-H-0001', '0.8', '', '田中');
+  ok(x.ok === true, '追加入力(' + JSON.stringify(x) + ')');
+  const c2 = changes(h, 2);
+  ok(c2.changes.length === 1 && c2.changes[0].mode === 'extra' && c2.changes[0].code === 'TEDC-H-0001' && c2.changes[0].value === x.written, '追加入力は mode extra(' + JSON.stringify(c2) + ')');
+});
+test('changes_reset', () => {
+  const h = fastEnv(BIG(5));
+  scan(h, 'TEDC-S-0001');
+  h.ctx.CacheService.getScriptCache().remove('lk_chg_SIN');
+  ok(changes(h, 0).reset === true, '控えが消えたら reset');
+  ok(changes(h, 99).reset === true, 'since が大きすぎたら reset');
+  const h2 = fastEnv(BIG(301));
+  for (let i = 1; i <= 301; i++) scan(h2, 'TEDC-S-' + String(i).padStart(4, '0'));
+  ok(changes(h2, 0).reset === true, '301件のあと 0 から＝最初の1件が消えたので reset');
+  ok(changes(h2, 1).reset !== true && changes(h2, 1).changes.length === 300, '1 から＝残っている300件(' + changes(h2, 1).changes.length + ')');
+  ok(changes(h2, 100).changes.length === 201, '100 から＝201件');
+});
+test('changes_lock_busy', () => {
+  const h = fastEnv(BASE());
+  scan(h, 'TEDC-S-0001');
+  h.lockBusy = true;
+  const r = scan(h, 'TEDC-S-0002');
+  h.lockBusy = false;
+  ok(r.ok === true, '鍵が取れなくてもスキャンは成功(' + JSON.stringify(r) + ')');
+  ok(changes(h, 1).reset === true, '控えに足せなかったら次は reset');
+  ok(changes(h, 1).reset === true, '壊れた印は次のスキャンまで残る（ほかの端末も reset になる）');
+  scan(h, 'TEDC-S-0003');
+  const c = changes(h, 1);
+  ok(c.reset === true && c.seq === 3, '次の控えは番号を1つ飛ばす＝古い番号の端末は reset(' + JSON.stringify(c) + ')');
+  ok(changes(h, 3).changes.length === 0 && changes(h, 2).changes.length === 1, '取り直したあとは続きが取れる');
+});
+test('changes_idle_expired', () => {
+  const h = fastEnv(BASE());
+  scan(h, 'TEDC-S-0001');
+  h.ctx.CacheService.getScriptCache().remove('lk_chg_SIN');   // 6時間たって消えた
+  ok(changes(h, 1).reset === true, '消えたら1回は reset');
+  ok(changes(h, 1).reset !== true && changes(h, 1).changes.length === 0, '作り直したので次からは reset にならない');
+  scan(h, 'TEDC-S-0002');
+  const c = changes(h, 1);
+  ok(c.reset !== true && c.changes.length === 1 && c.changes[0].code === 'TEDC-S-0002', '続きが取れる(' + JSON.stringify(c) + ')');
+});
+test('changes_no_sheet_open', () => {
+  const h = fastEnv(BASE());
+  scan(h, 'TEDC-S-0001');
+  const n = h.calls.openById;
+  changes(h, 0);
+  ok(h.calls.openById === n, 'getChanges はシートを開かない');
+});
+
 for (const [name, fn] of tests) {
   try { fn(); } catch (e) { ok(false, name + ' が例外: ' + (e && e.stack || e)); }
 }

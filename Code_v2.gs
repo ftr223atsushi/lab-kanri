@@ -509,6 +509,10 @@ function doPostAction_(action, p, respond) {
       case 'undoRecord':
         return respond(undoRecord(p.spreadsheetId, p.kind, p.code, p.mode, p.worker));
 
+      // v3.42+（スキャンを速く・第1段）：変更の控えの差分（シートは開かない）
+      case 'getChanges':
+        return respond(getChanges(p.spreadsheetId, p.since));
+
       // ---- 担当者管理 ----
       case 'getWorkerList':
         return respond(getWorkerList());
@@ -830,6 +834,90 @@ function dispDepth_(kind, resolved) {
   return resolved.depth || '';
 }
 
+// ========== v3.42+（スキャンを速く・第1段）：変更の控え ==========
+// lab-kanri がシートに書いたもの（スキャンの記録・取り消し・追加入力）を、シートごとに番号つきで控える。
+// 端末（第2段 3.43）は getChanges で「番号 since より後」だけを聞いて手元の一覧を新しくする。
+// 番号＝ScriptProperties lk_seq_<シートID>（ScriptLock の中で+1）。控え＝CacheService lk_chg_<シートID>
+// （{first, items} の JSON・最新300件・6時間）。鍵が取れない・壊れたときは控えを消す＝次の getChanges が reset
+const CHANGE_LOG_MAX_ = 300;
+const CHANGE_LOG_SEC_ = 21600;
+const CHANGE_LOG_LOCK_MS_ = 500;   // スキャンを待たせない：全体の鍵は最大0.5秒だけ待つ（担当者の追加などが長く持つことがある）
+// 鍵が取れない・壊れたとき：控えに {broken:true} を置く＝getChanges は reset。次に控えに足すときは番号を1つ飛ばして
+// 新しい控えを始める（古い番号を持つ端末が必ず reset になるように）
+function changeLogAppend_(ssId, entry) {
+  const key = 'lk_chg_' + ssId;
+  let cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) { return; }
+  const markBroken = function() { try { cache.put(key, JSON.stringify({ broken: true }), CHANGE_LOG_SEC_); } catch (e2) {} };
+  let lock = null;
+  try {
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(CHANGE_LOG_LOCK_MS_)) { lock = null; markBroken(); return; }
+    const props = PropertiesService.getScriptProperties();
+    const prev = Number(props.getProperty('lk_seq_' + ssId) || 0);
+    let log = null;
+    try { log = JSON.parse(cache.get(key) || 'null'); } catch (e3) { log = null; }
+    const fresh = !log || log.broken || !Array.isArray(log.items);
+    const seq = (fresh && prev > 0) ? prev + 2 : prev + 1;   // 控えが途切れていたら1つ飛ばす
+    props.setProperty('lk_seq_' + ssId, String(seq));
+    if (fresh) log = { first: seq, items: [] };
+    log.items.push({ seq: seq, t: entry.t || new Date().toISOString(), code: String(entry.code || ''), kind: String(entry.kind || ''),
+                     mode: String(entry.mode || ''), value: String(entry.value == null ? '' : entry.value), worker: String(entry.worker || '') });
+    while (log.items.length > CHANGE_LOG_MAX_) log.items.shift();
+    log.first = log.items[0].seq;
+    cache.put(key, JSON.stringify(log), CHANGE_LOG_SEC_);
+  } catch (e) {
+    markBroken();
+  } finally {
+    if (lock) { try { lock.releaseLock(); } catch (e5) {} }
+  }
+}
+
+// 番号 since より後の変更。{ok, seq, changes:[…]} か {ok, seq, reset:true}（控えが無い・壊れた・古すぎる・since が先）
+// しばらく使われずに控えが消えていたら、空の控え（first＝seq＋1）を作り直して reset を返す（毎回 reset にしない）
+function getChanges(spreadsheetId, since) {
+  const ssId = String(spreadsheetId || '');
+  const n = Number(since);
+  const key = 'lk_chg_' + ssId;
+  let seq = 0, log = null, cache = null;
+  try { seq = Number(PropertiesService.getScriptProperties().getProperty('lk_seq_' + ssId) || 0); } catch (e) {}
+  try { cache = CacheService.getScriptCache(); log = JSON.parse(cache.get(key) || 'null'); } catch (e) { log = null; }
+  if (!ssId || !(n >= 0) || Math.floor(n) !== n || n > seq) return { ok: true, seq: seq, reset: true };
+  if (seq === 0) return { ok: true, seq: 0, changes: [] };
+  if (log && log.broken) return { ok: true, seq: seq, reset: true };
+  if (!log || !Array.isArray(log.items)) {
+    if (cache) { try { cache.put(key, JSON.stringify({ first: seq + 1, items: [] }), CHANGE_LOG_SEC_); } catch (e) {} }
+    return { ok: true, seq: seq, reset: true };
+  }
+  if (n === seq) return { ok: true, seq: seq, changes: [] };
+  if (n < log.first - 1) return { ok: true, seq: seq, reset: true };
+  return { ok: true, seq: seq, changes: log.items.filter(function(it) { return it.seq > n; }) };
+}
+
+// 3つの入口：本体（…Core_）を呼んで、書けたら控えに足す。答えはそのまま返す
+function handleScan(spreadsheetId, kind, mode, code, force, overrideWorker, confirmDeleted) {
+  const res = handleScanCore_(spreadsheetId, kind, mode, code, force, overrideWorker, confirmDeleted);
+  if (res && res.ok === true) {
+    changeLogAppend_(spreadsheetId, { code: String(res.code || code || '').trim().toUpperCase(), kind: res.kind || '分析検体',
+      mode: res.mode || mode, value: res.time || new Date().toISOString(), worker: res.worker || overrideWorker });
+  }
+  return res;
+}
+function undoRecord(spreadsheetId, kind, baseCode, mode, worker) {
+  const res = undoRecordCore_(spreadsheetId, kind, baseCode, mode, worker);
+  if (res && res.ok === true && /消しました/.test(String(res.message || ''))) {
+    changeLogAppend_(spreadsheetId, { code: String(baseCode || '').trim().toUpperCase(), kind: kind, mode: mode, value: '', worker: worker });
+  }
+  return res;
+}
+function savePickupExtra(spreadsheetId, kind, baseCode, value, editMode, worker) {
+  const res = savePickupExtraCore_(spreadsheetId, kind, baseCode, value, editMode, worker);
+  if (res && res.ok === true && Object.prototype.hasOwnProperty.call(res, 'written') && !/元々空/.test(String(res.message || ''))) {
+    changeLogAppend_(spreadsheetId, { code: String(baseCode || '').trim().toUpperCase(), kind: kind, mode: 'extra', value: res.written, worker: worker });
+  }
+  return res;
+}
+
 // ========== メイン: スキャン処理 ==========
 /**
  * @param {string} spreadsheetId
@@ -837,7 +925,7 @@ function dispDepth_(kind, resolved) {
  * @param {string} mode  工程モード
  * @param {string} code  スキャンコード
  */
-function handleScan(spreadsheetId, kind, mode, code, force, overrideWorker, confirmDeleted) {
+function handleScanCore_(spreadsheetId, kind, mode, code, force, overrideWorker, confirmDeleted) {
   try {
     if (!code || !String(code).trim()) {
       return { ok: false, message: 'コードが空です' };
@@ -1360,7 +1448,7 @@ function handlePhase2Lab_(ss, labSheet, mode, parsed, worker, force, autoSwitche
  * 風乾は対象外 (検体の状態が変わるため)。
  * 日時・担当のセルを空に戻し、前の値を「訂正履歴」シートに残す。
  */
-function undoRecord(spreadsheetId, kind, baseCode, mode, worker) {
+function undoRecordCore_(spreadsheetId, kind, baseCode, mode, worker) {
   worker = String(worker || '').trim();
   try {
     const ss = openSpreadsheet_(spreadsheetId);
@@ -1424,7 +1512,7 @@ function undoRecord(spreadsheetId, kind, baseCode, mode, worker) {
  * 空白の場合だけ書込み。既存値がある場合は上書きしない (現地データ保護)。
  * kind に ':WATER' サフィックスが付いていたら地下水 (深度列へ水位)。
  */
-function savePickupExtra(spreadsheetId, kind, baseCode, value, editMode, worker) {
+function savePickupExtraCore_(spreadsheetId, kind, baseCode, value, editMode, worker) {
   // v3.01: editMode = '' (空のときだけ書く・従来) / 'overwrite' (訂正) / 'clear' (消す)。訂正・削除は「訂正履歴」シートに残す
   editMode = String(editMode || '').trim();
   worker = String(worker || '').trim();
