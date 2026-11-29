@@ -61,6 +61,11 @@ test('daily_depth_prefers_genchi_depth', () => {
   ok(ud('TEDC-H-0002') === '0.5', '配管で現地深度が空なら計画の深さ(' + ud('TEDC-H-0002') + ')');
 });
 
+test('点検の直し I-2：formatDepthRange_ は最後の文字が数字なら m（波ダッシュ・全角も）', () => {
+  const f = (v) => harness.build({}).ctx.formatDepthRange_(v);
+  ok(f('1.0〜1.5') === '1.0〜1.5m' && f('１．０') === '１．０m' && f('1.0－1.5') === '1.0－1.5m', '今まで m が付いた入力は付く(' + f('1.0〜1.5') + ')');
+  ok(f('予備1') === '予備1', '予備の名前には付けない');
+});
 for (const [name, fn] of tests) {
   try { fn(); } catch (e) { ok(false, name + ' が例外: ' + (e && e.stack || e)); }
 }

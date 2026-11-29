@@ -1504,8 +1504,9 @@ function formatDepthRange_(input) {
   let s = String(input || '').trim();
   if (!s) return '';
   if (/m$/i.test(s)) return s;
-  // 3.43：m を足すのは数字だけ（範囲を含む）のとき。「洗浄後」「5.30（粘土の境）」などはそのまま（picker v4.03 の決め）
-  if (!/^\d+(?:\.\d+)?(?:\s*[-～~]\s*\d+(?:\.\d+)?)?$/.test(s)) return s;
+  // 3.43：m を足すのは最後の文字が数字（全角も）のときだけ（「1.0〜1.5」「１．０」は今までどおり付く）。
+  //        「洗浄後」「5.30（粘土の境）」や予備の名前はそのまま（picker v4.03 の決め）
+  if (/^(地下水)?予備/.test(s) || !/[0-9０-９]$/.test(s)) return s;
   return s + 'm';
 }
 
