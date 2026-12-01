@@ -34,7 +34,7 @@
 // ========== バージョン ==========
 // 形式: メジャー.マイナー-yyyyMMdd.HHmm (更新ごとに 0.01 上げ、日時はデプロイ日時)
 // APK 側 (index.html の APP_VERSION) と揃えること
-const APP_VERSION = '3.45-20261130.0154';
+const APP_VERSION = '3.46-20261201.1024';
 
 // ========== アプリの更新案内 ==========
 // ドライブに置いた最新APKの直リンクをここに書く。空なら案内は出ない。
@@ -1572,6 +1572,13 @@ function depth1FindRow_(d1, target) {
   for (let i = 0; i < vals.length; i++) if (String(vals[i][0] || '').trim().toUpperCase() === target) return i + 2;
   return 0;
 }
+// 深度第1種タブで引くコード（大文字）。黄色のラベルは、新しい形＝C 列の VOCコード（V…-VOC）、
+// 3.46：今の形（C 見出し「コード」）＝C 列の D のコードそのもの（黄色のラベル D…-voc を D の行で引く・ユーザー 12/1）
+function depth1KeyOf_(d1, parsed) {
+  if (parsed.suffix !== 'voc') return parsed.baseCode;
+  if (d1.isNew) return parsed.baseCode + '-VOC';
+  return parsed.codeType === 'D' ? parsed.baseCode : '';
+}
 // 深度調査タブの入れ物（V・WG）の受入日時（無ければ ''）
 function depthContainerUkeire_(ss, baseCode) {
   try {
@@ -1584,9 +1591,10 @@ function handleDepth1Route_(ss, mode, parsed, worker, force) {
   const isVoc = parsed.suffix === 'voc';
   if (mode === 'VOC') {
     const d1 = depth1Sheet_(ss);
-    if (!d1 || !d1.isNew) return { ok: false, message: 'この現場は VOC のコードがありません' };
+    if (!d1) return { ok: false, message: 'この現場は VOC のコードがありません' };
     if (isVoc) return handleDepth1_(ss, d1, mode, parsed, worker, force);
-    if (parsed.codeType === 'V') return { ok: false, message: '黄色のラベル（…-voc）を読んでください' };
+    // 入れ物のラベル（V・今の形の D）を読んだ＝黄色のラベルの案内（書かない）
+    if (parsed.codeType === 'V' || (!d1.isNew && parsed.codeType === 'D')) return { ok: false, message: '黄色のラベル（…-voc）を読んでください' };
     if (parsed.codeType === 'WG') return { ok: false, message: '地下水（WG）は VOC の作業がありません。分析で読んでください' };
     return { ok: false, message: 'VOC のコードではありません' };
   }
@@ -1603,7 +1611,8 @@ function handleDepth1Route_(ss, mode, parsed, worker, force) {
 function handleDepth1_(ss, d1, mode, parsed, worker, force) {
   const isVoc = parsed.suffix === 'voc';
   const inputCode = isVoc ? parsed.baseCode + '-voc' : parsed.baseCode;
-  const row = depth1FindRow_(d1, isVoc ? parsed.baseCode + '-VOC' : parsed.baseCode);
+  const key = depth1KeyOf_(d1, parsed);
+  const row = key ? depth1FindRow_(d1, key) : 0;
   if (!row) return { ok: false, message: 'コード ' + inputCode + ' が「' + SHEET_KENTAI_D1 + '」タブに見つかりません' };
   const c = d1.cols, sh = d1.sheet;
   const tCol = mode === 'VOC' ? c.VOC_T : c.BUN_T, wCol = mode === 'VOC' ? c.VOC_W : c.BUN_W;
@@ -1638,7 +1647,8 @@ function undoDepth1_(ss, parsed, mode, worker) {
   const d1 = depth1Sheet_(ss);
   if (!d1) return { ok: false, message: '「' + SHEET_KENTAI_D1 + '」タブがありません' };
   const isVoc = parsed.suffix === 'voc';
-  const row = depth1FindRow_(d1, isVoc ? parsed.baseCode + '-VOC' : parsed.baseCode);
+  const key = depth1KeyOf_(d1, parsed);   // 3.46：今の形は D の行
+  const row = key ? depth1FindRow_(d1, key) : 0;
   if (!row) return { ok: false, message: 'コード ' + parsed.baseCode + ' の行が見つかりません' };
   const tCol = mode === 'VOC' ? d1.cols.VOC_T : d1.cols.BUN_T, wCol = mode === 'VOC' ? d1.cols.VOC_W : d1.cols.BUN_W;
   if (!tCol || !wCol) return { ok: false, message: mode + ' の列が見つかりません' };
@@ -2043,7 +2053,8 @@ function collectDailyRows_(ss) {
     dv.forEach(function(r) {
       const get = function(col) { return (col && col >= 1 && col <= r.length) ? String(r[col - 1] == null ? '' : r[col - 1]).trim() : ''; };
       const code = get(d1.cols.CODE);
-      const dep = get(d1.cols.DEPTH), tg = /-VOC$/i.test(code) ? 'VOC' : '';
+      // 3.46：今の形（C＝コード）の D の行も VOC の土
+      const dep = get(d1.cols.DEPTH), tg = (/-VOC$/i.test(code) || (!d1.isNew && /^[A-Z]{4}-D-\d{4}$/i.test(code))) ? 'VOC' : '';
       const ud = (dep && tg) ? dep + ' ' + tg : (dep || tg);   // 深さが空なら印だけ（点検の直し）
       push(get(d1.cols.VOC_T), get(d1.cols.POINT), ud, 'VOC', get(d1.cols.VOC_W), code, '深度調査');
       push(get(d1.cols.BUN_T), get(d1.cols.POINT), ud, '分析', get(d1.cols.BUN_W), code, '深度調査');

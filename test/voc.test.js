@@ -98,9 +98,51 @@ test('voc_mode_wrong_codes', () => {
   ok(n === 'VOC日時', '何も書かない');
 });
 test('voc_on_old_site', () => {
+  // 3.46：今の形の現場も黄色のラベル（D…-voc）で VOC の作業を記録できる（ユーザー 12/1）。入れ物の D は案内だけ
   const h = env(oldBook());
   const r = scan(h, 'SDFG-D-0001', 'VOC');
-  ok(r.ok === false && r.message === 'この現場は VOC のコードがありません', '今の形では VOC のコードが無い(' + JSON.stringify(r) + ')');
+  ok(r.ok === false && r.message === '黄色のラベル（…-voc）を読んでください', '今の形で入れ物の D を VOC で読むと案内(' + JSON.stringify(r) + ')');
+  ok(cell(h, D1, 2, 6) === '', '何も書かない');
+  const n = env({ SIN: { '件名': KENMEI(), '深度調査': [D_HDR, drow('A1', '1.00', 'SDFG-D-0001')] } });
+  const r2 = scan(n, 'SDFG-D-0001-voc', 'VOC');
+  ok(r2.ok === false && r2.message === 'この現場は VOC のコードがありません', '深度第1種タブが無い現場(' + JSON.stringify(r2) + ')');
+});
+// ---- 3.46：今の形の現場（深度第1種の C 見出し「コード」に D）で D…-voc を読む ----
+test('old_site_voc_label_d', () => {
+  const h = env(oldBook());
+  const c = scan(h, 'SDFG-D-0001-voc', 'VOC');
+  ok(c.needConfirm === true && cell(h, D1, 2, 6) === '', '入れ物 D の受入が無ければ確認(' + JSON.stringify(c) + ')');
+  scan(h, 'SDFG-D-0001', '受入');
+  const r = scan(h, 'SDFG-D-0001-voc', 'VOC');
+  ok(r.ok === true && cell(h, D1, 2, 6) instanceof Date && cell(h, D1, 2, 7) === '田中', 'VOC日時・VOC担当に書く(' + JSON.stringify(r) + ')');
+  ok(/A1\(1\.00 VOC\)/.test(r.message) && r.code === 'SDFG-D-0001-voc', '記録の文とコード(' + r.message + ')');
+  const d = scan(h, 'SDFG-D-0001-voc', 'VOC');
+  ok(d.ok === false && d.canUndo === true && /記録済み/.test(d.message), 'もう一度＝記録済み(' + d.message + ')');
+  const t = scan(h, 'SDFG-D-0001-voc', '分析', '田中');
+  ok(t.ok === false && /早川・山口/.test(t.message), '分析は早川・山口だけ');
+  const b = scan(h, 'SDFG-D-0001-voc', '分析', '早川');
+  ok(b.ok === true && cell(h, D1, 2, 8) instanceof Date && cell(h, D1, 2, 9) === '早川', '分析日時に書く(' + JSON.stringify(b) + ')');
+  const u = h.ctx.undoRecord('SIN', '深度調査', 'SDFG-D-0001-voc', '分析', '早川');
+  ok(u.ok === true && cell(h, D1, 2, 8) === '', '分析の取り消し(' + JSON.stringify(u) + ')');
+  const v = h.ctx.undoRecord('SIN', '深度調査', 'SDFG-D-0001-voc', 'VOC', '田中');
+  ok(v.ok === true && cell(h, D1, 2, 6) === '', 'VOC の取り消し(' + JSON.stringify(v) + ')');
+  // 深度調査タブ（入れ物）には書かない
+  ok(cell(h, '深度調査', 2, 7) !== '' && cell(h, '深度調査', 2, 9) === '', '入れ物の行の受入だけ・風乾は空のまま');
+});
+test('old_site_daily_voc_tag', () => {
+  const h = env(oldBook());
+  tab(h, D1).rows[1][5] = '2026/12/01 10:00'; tab(h, D1).rows[1][6] = '田中';
+  const rows = h.ctx.collectDailyRows_(h.ctx.SpreadsheetApp.openById('SIN'));
+  const r = rows.find(x => x.mode === 'VOC');
+  ok(r && r.ud === '1.00 VOC' && r.code === 'SDFG-D-0001', '今の形の D の VOC の行にも VOC(' + JSON.stringify(r) + ')');
+});
+test('new_site_d_voc_not_written', () => {
+  // 新しい形の現場では D は重金の入れ物。D…-voc は深度第1種に無い＝書かない
+  const h = env(newBook());
+  scan(h, 'SDFG-D-0001', '受入');
+  const r = scan(h, 'SDFG-D-0001-voc', 'VOC');
+  ok(r.ok === false && /見つかりません/.test(r.message), '新しい形で D…-voc(' + JSON.stringify(r) + ')');
+  ok(tab(h, D1).rows.map(x => x[5]).join('') === 'VOC日時', '何も書かない');
 });
 test('bunseki_voc_and_wg', () => {
   const h = env(newBook());
