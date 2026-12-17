@@ -1615,7 +1615,7 @@ test('titles_read_kenmei_tab_and_cache', () => {
   addBook(h, 'S1', { '件名': KENMEI_ROWS({ soil: '〇〇市 土壌汚染状況調査業務委託', depth: ' 〇〇市 詳細調査業務委託 ' }) });
   addBook(h, 'S2', { '別のタブ': [['x']] });   // 件名タブが無い
   const r = h.ctx.license_siteTitles_([{ id: 'S1' }, { id: 'S2' }]);
-  ok(JSON.stringify(r.titles.S1) === JSON.stringify({ soil: '〇〇市 土壌汚染状況調査業務委託', depth: '〇〇市 詳細調査業務委託' }), '入っている種別だけ・前後の空白を除く(' + JSON.stringify(r.titles.S1) + ')');
+  ok(JSON.stringify(r.titles.S1) === JSON.stringify({ soil: '〇〇市 土壌汚染状況調査業務委託', depth: '〇〇市 詳細調査業務委託', name: '旧畜産（通称）' }), '入っている種別だけ・前後の空白を除く・3.49 から B1 の現場名も(' + JSON.stringify(r.titles.S1) + ')');
   ok(JSON.stringify(r.titles.S2) === '{}', '件名タブが無いシートは空(' + JSON.stringify(r.titles.S2) + ')');
   ok(r.partial === false, '全部読めた');
   const opened = h.calls.openById;
@@ -1634,7 +1634,7 @@ test('titles_code_prefix_one', () => {
                      '表層土壌': DATA_TAB(['FMFH-S-0001', 'FMFH-S-0002', '']), '土壌ガス': DATA_TAB(['FMFH-G-0001']),
                      '深度調査': DATA_TAB(['fmfh-d-0001', 'FMFH-WG-0001']) });
   const r = h.ctx.license_siteTitles_([{ id: 'S1' }]);
-  ok(JSON.stringify(r.titles.S1) === JSON.stringify({ soil: '［FMFH］ 〇〇市 調査', depth: '［FMFH］ 〇〇市 詳細調査' }), '1種類なら各件名の頭に［FMFH］(' + JSON.stringify(r.titles.S1) + ')');
+  ok(JSON.stringify(r.titles.S1) === JSON.stringify({ soil: '［FMFH］ 〇〇市 調査', depth: '［FMFH］ 〇〇市 詳細調査', name: '旧畜産（通称）' }), '1種類なら各件名の頭に［FMFH］・現場名には付けない(' + JSON.stringify(r.titles.S1) + ')');
 });
 test('titles_code_prefix_two_kinds_in_found_order', () => {
   const h = harness.build({});
@@ -1652,6 +1652,36 @@ test('titles_code_prefix_none_or_no_kenmei', () => {
   ok(r.titles.S1.soil === 'X', 'コードが無ければ件名だけ(' + JSON.stringify(r.titles.S1) + ')');
   ok(JSON.stringify(r.titles.S2) === JSON.stringify({ soil: '［QRST］' }), '件名タブが無くてもコードがあれば［QRST］だけ(' + JSON.stringify(r.titles.S2) + ')');
   ok(JSON.stringify(r.titles.S3) === '{}', '「コード」の見出しの無い列は読まない(' + JSON.stringify(r.titles.S3) + ')');
+});
+// ---- 3.49：現場の名前は件名タブの B1（picker の現場名）。空・タブ無しはファイル名（picker の依頼 12/17）----
+test('titles_name_from_kenmei_b1', () => {
+  const h = harness.build({});
+  addBook(h, 'S1', { '件名': KENMEI_ROWS({ soil: 'X' }) });
+  const empty = KENMEI_ROWS({ soil: 'Y' }); empty[0][1] = '  ';
+  addBook(h, 'S2', { '件名': empty });                                         // B1 が空
+  const odd = KENMEI_ROWS({ soil: 'Z' }); odd[0][0] = '現場名';
+  addBook(h, 'S3', { '件名': odd });                                           // A1 が「件名」でない
+  addBook(h, 'S4', { '表層土壌': DATA_TAB(['QRST-S-0001']) });                // 件名タブが無い
+  const r = h.ctx.license_siteTitles_(['S1', 'S2', 'S3', 'S4'].map(id => ({ id })));
+  ok(r.titles.S1.name === '旧畜産（通称）', 'B1 を現場名に(' + JSON.stringify(r.titles.S1) + ')');
+  ok(!('name' in r.titles.S2) && !('name' in r.titles.S3) && !('name' in r.titles.S4), 'B1 が空・A1 が違う・タブ無しは名前なし(' + JSON.stringify(r.titles) + ')');
+  ok(r.titles.S4.soil === '［QRST］', '件名タブが無いときの［4文字］は今のまま');
+});
+test('titles_cache_v2_ignored_after_upgrade', () => {
+  const h = harness.build({});
+  addBook(h, 'S1', { '件名': KENMEI_ROWS({ soil: 'X' }) });
+  h.ctx.CacheService.getScriptCache().put('lk_title2_S1', JSON.stringify({ soil: 'X' }), 21600);   // 3.48 までが覚えた答え（名前なし）
+  const r = h.ctx.license_siteTitles_([{ id: 'S1' }]);
+  ok(r.titles.S1.name === '旧畜産（通称）', '3.48 までの控えは使わず読み直す(' + JSON.stringify(r.titles.S1) + ')');
+});
+test('getSpreadsheetMeta_name_from_kenmei_b1', () => {
+  const h = harness.build({});
+  addBook(h, 'S1', { '件名': KENMEI_ROWS({}) });
+  const empty = KENMEI_ROWS({}); empty[0][1] = '';
+  addBook(h, 'S2', { '件名': empty });
+  const m1 = h.ctx.getSpreadsheetMeta('S1'), m2 = h.ctx.getSpreadsheetMeta('S2');
+  ok(m1.ok === true && m1.name === '旧畜産（通称）', 'B1 があれば現場名(' + JSON.stringify(m1) + ')');
+  ok(m2.ok === true && m2.name === 'book:S2', 'B1 が空ならファイル名(' + JSON.stringify(m2) + ')');
 });
 test('titles_old_cache_ignored_after_upgrade', () => {
   const h = harness.build({});

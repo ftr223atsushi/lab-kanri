@@ -1922,6 +1922,16 @@ function addWorker(name) {
 }
 
 // ========== 現場切替 ==========
+// 3.49：件名タブの A1 が「件名」なら B1（picker の現場名）。無い・空は ''
+function kenmeiSiteName_(ss) {
+  try {
+    const sh = ss.getSheetByName(SHEET_KENMEI);
+    if (!sh) return '';
+    const v = sh.getRange(1, 1, 1, 2).getDisplayValues()[0];
+    return String(v[0] || '').trim() === '件名' ? String(v[1] || '').trim() : '';
+  } catch (e) { return ''; }
+}
+
 /**
  * v2: ブック検証を兼ねる。旧方式ブック (B12なし) はここで弾く。
  */
@@ -1942,7 +1952,8 @@ function getSpreadsheetMeta(spreadsheetId) {
         if (hc.GENCHI_T) structure = '現地確認あり';
       }
     } catch (e) {}
-    return { ok: true, id: ss.getId(), name: ss.getName(), url: ss.getUrl(), siteId: siteId, structure: structure };
+    // 3.49：現場の名前は件名タブの B1（picker の現場名・マージで書き換わる）。空・タブ無しはファイル名（picker の依頼 12/17）
+    return { ok: true, id: ss.getId(), name: kenmeiSiteName_(ss) || ss.getName(), url: ss.getUrl(), siteId: siteId, structure: structure };
   } catch (e) {
     return { ok: false, message: 'スプレッドシートを開けません: ' + e.message };
   }

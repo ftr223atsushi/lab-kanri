@@ -496,23 +496,28 @@ function license_readSiteTitle_(id) {
   const ss = SpreadsheetApp.openById(id);
   const sheet = ss.getSheetByName(SHEET_KENMEI);
   const t = {};
+  let name = '';   // 3.49：件名タブ B1（A1＝「件名」）＝picker の現場名。一覧でファイル名の代わりに出す
   if (sheet) {
     const lastRow = Math.min(sheet.getLastRow(), 20);
     if (lastRow >= 1) {
       const map = {};
-      sheet.getRange(1, 1, lastRow, 2).getDisplayValues().forEach(function (r) {
+      const vals = sheet.getRange(1, 1, lastRow, 2).getDisplayValues();
+      vals.forEach(function (r) {
         const k = String(r[0] || '').trim();
         if (k) map[k] = String(r[1] || '').trim();
       });
       LICENSE_TITLE_KEYS_.forEach(function (kv) { if (map[kv[1]]) t[kv[0]] = map[kv[1]]; });
+      if (String(vals[0][0] || '').trim() === '件名') name = String(vals[0][1] || '').trim();
     }
   }
   const codes = license_siteCodePrefixes_(ss);
-  if (!codes.length) return t;
-  const head = '［' + codes.join('・') + '］';
-  const keys = Object.keys(t);
-  if (!keys.length) return { soil: head };
-  keys.forEach(function (k) { t[k] = head + ' ' + t[k]; });
+  if (codes.length) {
+    const head = '［' + codes.join('・') + '］';
+    const keys = Object.keys(t);
+    if (!keys.length) t.soil = head;
+    else keys.forEach(function (k) { t[k] = head + ' ' + t[k]; });
+  }
+  if (name) t.name = name;   // ［4文字］は付けない
   return t;
 }
 
@@ -542,7 +547,7 @@ function license_siteCodePrefixes_(ss) {
 function license_siteTitles_(sites) {
   const cache = CacheService.getScriptCache();
   const list = (sites || []).filter(function (s) { return s && s.id; });
-  const keyOf = function (id) { return 'lk_title2_' + id; };   // v3.43: 4文字を足したので前の版の控えは使わない
+  const keyOf = function (id) { return 'lk_title3_' + id; };   // v3.43: 4文字を足した（title2）／3.49: B1 の現場名を足した（title3）。前の版の控えは使わない
   let hits = {};
   try { hits = cache.getAll(list.map(function (s) { return keyOf(s.id); })) || {}; }
   catch (e) { Logger.log('件名の控えを読めず: ' + e); }
