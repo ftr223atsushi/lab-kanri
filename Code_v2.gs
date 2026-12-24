@@ -2413,7 +2413,7 @@ function readPickerGridInner_(ss) {
   let cache = null, ckey = '', cached = null;
   try {
     cache = CacheService.getScriptCache();
-    ckey = 'lk_grid_' + ss.getId();
+    ckey = 'lk_grid2_' + ss.getId();   // 3.50：工区の情報を足したので前の版（lk_grid_）の控えは使わない
     const hit = cache.get(ckey);
     if (hit) cached = JSON.parse(hit);
   } catch (e) { cache = null; cached = null; }
@@ -2440,10 +2440,18 @@ function readPickerGridInner_(ss) {
     const data = JSON.parse(json);
     const g = data && data.site && data.site.grid;
     if (!g || !g.pointNames || typeof g.pointNames !== 'object') grid = null;
-    else grid = { pointNames: g.pointNames,
-                  axisOrder: (g.axisOrder && typeof g.axisOrder === 'object') ? g.axisOrder : { cols: [], rows: [] },
-                  rowNames: (g.rowNames && typeof g.rowNames === 'object') ? g.rowNames : {},
-                  colNames: (g.colNames && typeof g.colNames === 'object') ? g.colNames : {} };
+    else {
+      grid = { pointNames: g.pointNames,
+               axisOrder: (g.axisOrder && typeof g.axisOrder === 'object') ? g.axisOrder : { cols: [], rows: [] },
+               rowNames: (g.rowNames && typeof g.rowNames === 'object') ? g.rowNames : {},
+               colNames: (g.colNames && typeof g.colNames === 'object') ? g.colNames : {} };
+      // 3.50：工区方式は、地点名に工区名を足して見せるため（picker の blockShownLoc_ と同じ）工区の名前と段の数・直したマスの名前も渡す
+      if (g.freeMode && Array.isArray(g.blocks) && g.blocks.length) {
+        grid.freeMode = true;
+        grid.blocks = g.blocks.map(function(b) { return { name: String((b && b.name) || ''), rows: Number((b && b.rows) || 0) || 0 }; });
+        grid.cellNames = (g.cellNames && typeof g.cellNames === 'object') ? g.cellNames : {};
+      }
+    }
   } catch (e) {
     Logger.log('対応表を読めない: ' + e);
     return { error: '対応表を読めません（' + (e && e.message ? e.message : e) + '）' };   // 壊れた答えは控えない

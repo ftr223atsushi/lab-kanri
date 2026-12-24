@@ -79,7 +79,7 @@ test('grid_too_big_not_cached', () => {
   const h = build({ '_picker_data': pdTab({ site: { grid: Object.assign({}, GRID, { pointNames: big }) } }, { parts: 8 }) });
   const g = h.ctx.readPickerGrid_(book(h));
   ok(g && g.pointNames.A5999, '大きくても返す');
-  ok(![...h.cache.keys()].some(k => k.indexOf('lk_grid_') === 0), '100KB を超えたら控えない');
+  ok(![...h.cache.keys()].some(k => k.indexOf('lk_grid') === 0), '100KB を超えたら控えない');
 });
 test('answers_carry_pickerGrid', () => {
   const h = build({ '_picker_data': pdTab({ site: { grid: GRID } }), '分析検体': [['地点', '1', '2']] });
@@ -115,6 +115,24 @@ test('grid_exception_does_not_break_answers', () => {
   ok(a.ok === true, 'getSaishuAll は ok のまま(' + JSON.stringify(a).slice(0, 150) + ')');
 });
 
+test('grid_block_mode_tori_koen', () => {
+  // 3.50：都立公園（その2）と同じ形。工区 W30（4×2）・X（3×1）・直したマスの名前に工区名が無い（12/24）
+  const pn = { A1: '-3', B1: '-4', A2: '-7', A3: '30-1', D3: 'XD1' };
+  const grid = { freeMode: true, useSubGrid: false, blocks: [{ id: 'b1', name: 'W30', cols: 4, rows: 2 }, { id: 'b2', name: 'X', cols: 3, rows: 1 }],
+                 cellNames: { A1: '-3', B1: '-4', A2: '-7', A3: '30-1' }, pointNames: pn, planSoil: { big: 'x' } };
+  const h = build({ '_picker_data': pdTab({ site: { grid: grid } }) });
+  const g = h.ctx.readPickerGrid_(book(h));
+  ok(JSON.stringify(g.blocks) === JSON.stringify([{ name: 'W30', rows: 2 }, { name: 'X', rows: 1 }]), '工区は名前と段の数だけ(' + JSON.stringify(g.blocks) + ')');
+  ok(JSON.stringify(g.cellNames) === JSON.stringify(grid.cellNames) && g.freeMode === true && !('planSoil' in g), '直したマスの名前・図面の情報は渡さない');
+});
+test('grid_old_cache_without_blocks_ignored', () => {
+  // 3.49 までが覚えた答え（工区の情報なし）は使わない
+  const grid = { freeMode: true, blocks: [{ name: 'W30', rows: 2 }], cellNames: { A1: '-3' }, pointNames: { A1: '-3' } };
+  const h = build({ '_picker_data': pdTab({ site: { grid: grid } }, { savedAt: '2026-12-24T00:00:00.000Z' }) });
+  h.cache.set('lk_grid_S1', JSON.stringify({ savedAt: '2026-12-24T00:00:00.000Z', grid: { pointNames: { A1: '-3' }, axisOrder: { cols: [], rows: [] }, rowNames: {}, colNames: {} } }));
+  const g = h.ctx.readPickerGrid_(book(h));
+  ok(g && Array.isArray(g.blocks) && g.blocks[0].name === 'W30', '前の版の控えは使わず読み直す(' + JSON.stringify(g) + ')');
+});
 test('grid_block_mode_passes_pointNames', () => {
   // v3.42: picker v3.96 のブロック方式（freeMode・blocks・axisOrder なし）でも pointNames を渡し、axisOrder は空にする
   const pn = { A1: '南A1', B1: '南B1', A3: '北A1', A4: '東' };
@@ -122,7 +140,9 @@ test('grid_block_mode_passes_pointNames', () => {
   const g = h.ctx.readPickerGrid_(book(h));
   ok(g && JSON.stringify(g.pointNames) === JSON.stringify(pn), 'ブロック方式の pointNames(' + JSON.stringify(g) + ')');
   ok(g && JSON.stringify(g.axisOrder) === JSON.stringify({ cols: [], rows: [] }), 'axisOrder は空');
-  ok(g && Object.keys(g).sort().join() === 'axisOrder,colNames,pointNames,rowNames', 'freeMode・blocks は渡さない');
+  // 3.50：工区方式は表示用に工区（名前と段の数）・直したマスの名前・freeMode も渡す（picker の blockShownLoc_ と同じ表示のため）
+  ok(g && Object.keys(g).sort().join() === 'axisOrder,blocks,cellNames,colNames,freeMode,pointNames,rowNames', '工区方式は工区の情報も渡す(' + Object.keys(g) + ')');
+  ok(g.freeMode === true && JSON.stringify(g.blocks) === JSON.stringify([{ name: '南', rows: 0 }]) && JSON.stringify(g.cellNames) === '{}', '名前と段の数だけ・cellNames が無ければ {}(' + JSON.stringify(g) + ')');
 });
 for (const [name, fn] of tests) {
   try { fn(); } catch (e) { ok(false, name + ' が例外: ' + (e && e.stack || e)); }
