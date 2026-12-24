@@ -803,7 +803,73 @@ function dispDepthBase_(kind, resolved) {
  * @param {string} mode  工程モード
  * @param {string} code  スキャンコード
  */
+// 3.50 B 案：スキャンの答えの文の地点名を、工区方式で工区名が付いていなければ「工区名 地点名」に（都立公園「-3」→「W30 -3」・12/24）。
+//   中の point・コード・スプレッドシートの値は変えない。見せ方の名前は pointShown に入れる（アプリの履歴・読み上げ）。
 function handleScan(spreadsheetId, kind, mode, code, force, overrideWorker, confirmDeleted) {
+  return withShownPoint_(spreadsheetId, handleScanBody_(spreadsheetId, kind, mode, code, force, overrideWorker, confirmDeleted));
+}
+
+// picker の blockShownLoc_・shast の BlockBoardName.of・アプリの pointname.js shownName と同じ決まり。
+//   grid＝readPickerGrid_ の答え（工区方式なら freeMode・blocks [{name, rows}]・cellNames）
+function shownPointName_(name, grid) {
+  const s = String(name == null ? '' : name);
+  const g = grid;
+  if (!s || !g || !g.freeMode || !Array.isArray(g.blocks) || !g.blocks.length) return s;
+  let hit = '', code = '', bhit = '';
+  const cn = g.cellNames || {};
+  Object.keys(cn).forEach(function(k) { const v = String(cn[k] || ''); if (v && s.indexOf(v) === 0 && v.length > hit.length) { hit = v; code = k; } });
+  g.blocks.forEach(function(b) { const n = b && b.name ? String(b.name) : ''; if (n && s.indexOf(n) === 0 && n.length > bhit.length) bhit = n; });
+  if (!code || bhit.length >= hit.length) return s;   // 直した名前より長い工区名で始まる＝既定の名前など＝そのまま
+  const m = String(code).match(/^[A-Za-z]+(\d+)/);
+  if (!m) return s;
+  const row = parseInt(m[1], 10);
+  let start = 0, blk = null;
+  for (let i = 0; i < g.blocks.length; i++) {
+    const rows = Number(g.blocks[i] && g.blocks[i].rows) || 0;
+    if (row >= start + 1 && row <= start + rows) { blk = g.blocks[i]; break; }
+    start += rows;
+  }
+  if (!blk || !blk.name) return s;
+  const bn = String(blk.name);
+  return s.indexOf(bn) === 0 ? s : bn + ' ' + s;
+}
+
+// 表示用の工区の情報（工区方式だけ）。スキャンのたびに _picker_data を読まないよう10分覚える（表示だけなので古くても害なし）
+const DISPLAY_GRID_CACHE_SEC_ = 600;
+function displayGrid_(spreadsheetId) {
+  let cache = null, key = '';
+  try {
+    cache = CacheService.getScriptCache();
+    key = 'lk_gdisp_' + String(spreadsheetId || '');
+    const hit = cache.get(key);
+    if (hit) return JSON.parse(hit).g || null;
+  } catch (e) { cache = null; }
+  let g = null;
+  try {
+    const grid = readPickerGrid_(openSpreadsheet_(spreadsheetId));
+    if (grid && grid.freeMode && Array.isArray(grid.blocks) && grid.blocks.length) g = { freeMode: true, blocks: grid.blocks, cellNames: grid.cellNames || {} };
+  } catch (e) { return null; }
+  try { if (cache) cache.put(key, JSON.stringify({ g: g }), DISPLAY_GRID_CACHE_SEC_); } catch (e) {}
+  return g;
+}
+
+// 答えの文の頭（または「: 」の後ろ）にある地点名を見せ方の名前に置き換える
+function withShownPoint_(spreadsheetId, r) {
+  try {
+    if (!r || typeof r !== 'object' || !r.point || typeof r.message !== 'string') return r;
+    const p = String(r.point);
+    const g = displayGrid_(spreadsheetId);
+    if (!g) return r;
+    const sh = shownPointName_(p, g);
+    if (sh === p) return r;
+    const esc = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    r.message = r.message.replace(new RegExp('(^|: )' + esc + '(?=$|[\\s(（])'), function(m, a) { return a + sh; });
+    r.pointShown = sh;
+    return r;
+  } catch (e) { return r; }
+}
+
+function handleScanBody_(spreadsheetId, kind, mode, code, force, overrideWorker, confirmDeleted) {
   try {
     if (!code || !String(code).trim()) {
       return { ok: false, message: 'コードが空です' };
