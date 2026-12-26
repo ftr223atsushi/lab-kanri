@@ -627,11 +627,11 @@ function license_passGet_(key, deviceId, sheetId, now) {
   }
 }
 // 判定が全部通ったあとに札を置く。寿命は切り捨てで readAt＋300秒を超えない。1秒未満なら置かない
-function license_passPut_(ledger, key, deviceId, sheetId, company, folderId, now) {
+function license_passPut_(ledger, key, deviceId, sheetId, company, folderId, now, conn) {   // 3.51：conn（接続先）も札に
   if (!ledger || ledger.fromSnapshot || typeof ledger.readAt !== 'number') return;
   const ttl = Math.floor((ledger.readAt + LICENSE_CACHE_SEC_ * 1000 - now) / 1000);
   if (ttl < 1) return;
-  const v = { k: key, d: deviceId, s: sheetId || '', c: company, f: folderId || '', r: ledger.readAt };
+  const v = { k: key, d: deviceId, s: sheetId || '', c: company, f: folderId || '', r: ledger.readAt, n: conn || '' };
   try { CacheService.getScriptCache().put(license_passKey_(key, deviceId, sheetId), JSON.stringify(v), Math.min(ttl, LICENSE_CACHE_SEC_)); }
   catch (e) { Logger.log('通過札を置けず: ' + e); }
 }
@@ -661,7 +661,7 @@ function license_gate_(action, p, now) {
   const nkey = license_normalizeKey_(key);
   if (!isList && nkey && deviceId && (!isSheet || id)) {
     const pass = license_passGet_(nkey, deviceId, id, now);
-    if (pass) return isSheet ? { allow: true, company: pass.c, folderId: pass.f, spreadsheetId: id } : { allow: true, company: pass.c };
+    if (pass) return isSheet ? { allow: true, company: pass.c, conn: pass.n || '', folderId: pass.f, spreadsheetId: id } : { allow: true, company: pass.c, conn: pass.n || '' };
   }
 
   const ledger = license_ledger_(now);
@@ -674,8 +674,8 @@ function license_gate_(action, p, now) {
   const t = license_touchDevice_(ck.key, ck.entry, deviceId, String(p.deviceName || ''), String(p.appVersion || ''), '有効', now);
   if (!t.ok) return deny(t.reason, t.message);
   if (!isSheet && !isList) {
-    license_passPut_(ledger, ck.key, deviceId, '', ck.entry.company, '', now);
-    return { allow: true, company: ck.entry.company };
+    license_passPut_(ledger, ck.key, deviceId, '', ck.entry.company, '', now, ck.entry.conn);
+    return { allow: true, company: ck.entry.company, conn: ck.entry.conn };
   }
 
   const driveId = ledger.drives && ledger.drives[ck.entry.conn];
@@ -685,9 +685,9 @@ function license_gate_(action, p, now) {
   if (isSheet) {
     const s = license_sheetAllowed_(id, f.folderId);
     if (!s.ok) return deny(s.reason, s.message);
-    license_passPut_(ledger, ck.key, deviceId, id, ck.entry.company, f.folderId, now);
+    license_passPut_(ledger, ck.key, deviceId, id, ck.entry.company, f.folderId, now, ck.entry.conn);
   }
-  return { allow: true, company: ck.entry.company, folderId: f.folderId, spreadsheetId: id };
+  return { allow: true, company: ck.entry.company, conn: ck.entry.conn, folderId: f.folderId, spreadsheetId: id };
 }
 
 // checkLicense：キー登録・起動時・版の表示で使う。有効なキーなら端末もここで登録される

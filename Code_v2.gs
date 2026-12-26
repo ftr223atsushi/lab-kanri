@@ -395,8 +395,18 @@ const MODES = {
 const SUFFIX_TO_MODE = { 'huri': '振り', 'roka': 'ろか' };
 
 // 担当者管理 (v2 では担当者リストのみサーバー保存。current は端末ローカル)
+// 3.51：DEFAULT_WORKERS と分析の制限（早川・山口）は HSS の人の名前。HSS・自社の開発用・キーの無い端末だけに使い、
+//       ほかの会社（帝人など）は会社ごとに空から（lab2_workers_<接続先>）・分析は誰でも（12/26 帝人の前に）
 const DEFAULT_WORKERS = ['川村', '山田', '川添', '石徹白', '早川', '田中', '山口'];
 const PROP_WORKERS = 'lab2_workers';
+const LEGACY_WORKER_CONNS_ = ['shast-hsseng', 'shast-writer'];
+const HSS_ANALYSIS_WORKERS_ = ['早川', '山口'];
+let REQ_CONN_ = null;   // この呼び出しのキーの接続先（doPost の入口で決める・キー無しは null）
+function setRequestConn_(conn) { REQ_CONN_ = conn ? String(conn) : null; }
+function isLegacyWorkers_() { return !REQ_CONN_ || LEGACY_WORKER_CONNS_.indexOf(REQ_CONN_) >= 0; }
+function workersPropKey_() { return isLegacyWorkers_() ? PROP_WORKERS : PROP_WORKERS + '_' + REQ_CONN_; }
+// 分析を記録できる担当（null＝制限なし）
+function analysisWorkers_() { return isLegacyWorkers_() ? HSS_ANALYSIS_WORKERS_.slice() : null; }
 
 // パスワード (現場切替用、4桁数字、初期値1111)
 const PROP_PASSWORD_HASH = 'lab2_password_hash';
@@ -461,6 +471,7 @@ function doPost(e) {
     // v3.35: 入口の判定 (License.gs)。知らない action・ping は素通し、checkLicense は自分で確かめる
     const gate = license_gate_(action, p, now);
     if (!gate.allow) return respond(gate.response);
+    setRequestConn_(gate.conn || null);   // 3.51：担当者の一覧・分析の制限を会社ごとに
     if (gate.notice) notice = gate.notice;
 
     if (action === 'checkLicense') return respond(license_checkLicenseAction_(p, now));
@@ -943,8 +954,9 @@ function handleScanBody_(spreadsheetId, kind, mode, code, force, overrideWorker,
         };
       }
       const cfg2 = MODES[effectiveMode];
-      if (cfg2.requireWorkers && cfg2.requireWorkers.indexOf(worker) < 0) {
-        return { ok: false, message: '分析モードは ' + cfg2.requireWorkers.join('・') + ' のみ使用できます (現在: ' + worker + ')' };
+      const rw2 = cfg2.requireWorkers ? analysisWorkers_() : null;   // 3.51：HSS だけ
+      if (rw2 && rw2.indexOf(worker) < 0) {
+        return { ok: false, message: '分析モードは ' + rw2.join('・') + ' のみ使用できます (現在: ' + worker + ')' };
       }
       // v2.62: 振り/ろか/分析は分析検体シートが正本。
       // handlePhase2V2 が「分析検体に記録列があればそちら、無ければ前処理シート」を判断する。
@@ -1002,8 +1014,9 @@ function handleScanBody_(spreadsheetId, kind, mode, code, force, overrideWorker,
     const kc = KIND_CONFIG[effectiveKind];
 
     // 分析モード権限チェック
-    if (cfg.requireWorkers && cfg.requireWorkers.indexOf(worker) < 0) {
-      return { ok: false, message: '分析モードは ' + cfg.requireWorkers.join('・') + ' のみ使用できます (現在: ' + worker + ')' };
+    const rw = cfg.requireWorkers ? analysisWorkers_() : null;   // 3.51：HSS だけ
+    if (rw && rw.indexOf(worker) < 0) {
+      return { ok: false, message: '分析モードは ' + rw.join('・') + ' のみ使用できます (現在: ' + worker + ')' };
     }
 
     // ガスの分析はガスシート直書き (phase1扱い)。他種別の分析はLコードのみ。
@@ -1667,8 +1680,9 @@ function handleDepth1Route_(ss, mode, parsed, worker, force) {
   if (isVoc && mode !== '分析') return { ok: false, message: '黄色のラベル（…-voc）は「VOC」か「分析」で読んでください' };
   // 分析（V…-voc・WG）：今の分析と同じ担当の制限
   const cfgA = MODES['分析'];
-  if (cfgA.requireWorkers && cfgA.requireWorkers.indexOf(worker) < 0) {
-    return { ok: false, message: '分析モードは ' + cfgA.requireWorkers.join('・') + ' のみ使用できます (現在: ' + worker + ')' };
+  const rwA = cfgA.requireWorkers ? analysisWorkers_() : null;   // 3.51：HSS だけ
+  if (rwA && rwA.indexOf(worker) < 0) {
+    return { ok: false, message: '分析モードは ' + rwA.join('・') + ' のみ使用できます (現在: ' + worker + ')' };
   }
   const d1 = depth1Sheet_(ss);
   if (!d1) return { ok: false, message: '「' + SHEET_KENTAI_D1 + '」タブがありません' };
@@ -1963,10 +1977,11 @@ function getWorkerList() {
   const props = PropertiesService.getScriptProperties();
   let added = [];
   try {
-    const json = props.getProperty(PROP_WORKERS);
+    const json = props.getProperty(workersPropKey_());
     if (json) added = JSON.parse(json);
   } catch (e) {}
-  const merged = DEFAULT_WORKERS.concat(added.filter(function(n) { return DEFAULT_WORKERS.indexOf(n) < 0; }));
+  const base = isLegacyWorkers_() ? DEFAULT_WORKERS : [];   // 3.51：HSS 以外は既定の名前なし
+  const merged = base.concat(added.filter(function(n) { return base.indexOf(n) < 0; }));
   return { workers: merged, current: '' };
 }
 
@@ -1974,17 +1989,18 @@ function addWorker(name) {
   name = String(name || '').trim();
   if (!name) return { ok: false, message: '名前が空です' };
   const props = PropertiesService.getScriptProperties();
+  const pkey = workersPropKey_(), base = isLegacyWorkers_() ? DEFAULT_WORKERS : [];   // 3.51：会社ごと
   let added = [];
   try {
-    const json = props.getProperty(PROP_WORKERS);
+    const json = props.getProperty(pkey);
     if (json) added = JSON.parse(json);
   } catch (e) {}
-  if (DEFAULT_WORKERS.indexOf(name) >= 0 || added.indexOf(name) >= 0) {
+  if (base.indexOf(name) >= 0 || added.indexOf(name) >= 0) {
     return { ok: false, message: '既に登録されています: ' + name };
   }
   added.push(name);
-  props.setProperty(PROP_WORKERS, JSON.stringify(added));
-  return { ok: true, workers: DEFAULT_WORKERS.concat(added) };
+  props.setProperty(pkey, JSON.stringify(added));
+  return { ok: true, workers: base.concat(added) };
 }
 
 // ========== 現場切替 ==========

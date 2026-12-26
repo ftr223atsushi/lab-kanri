@@ -982,6 +982,50 @@ const usageTab = (h) => h.books[LEDGER_ID].sheets.find(s => s.name === 'lab-kanr
 const gpost = (h, obj) => harness.post(h, obj);
 const IN_URL = 'https://docs.google.com/spreadsheets/d/SIN/edit#gid=0', OUT_URL = 'https://docs.google.com/spreadsheets/d/SOUT/edit';
 
+// ---- 3.51：担当者の一覧と分析の制限を会社ごとに（帝人の前に・12/26）----
+const K5 = 'LAB-GGGG-HHHH';
+const teijinEnv = () => {
+  const lab = [[K1, 'HSSエンジニヤリング', 'shast-hsseng', '有効', '2027/04/13', '', ''],
+               [K4, '自社の開発用', 'shast-writer', '有効', '', '0', ''],
+               [K5, '帝人エコ・サイエンス', 'shast-teijin', '有効', '2027/04/13', '5', '']];
+  const cust = [['shast-hsseng', 'HSS', '', '', '', '', '', '', '', '', '', 'DRIVE_HSS'],
+                ['shast-writer', '自社', '', '', '', '', '', '', '', '', '', 'DRIVE_OWN'],
+                ['shast-teijin', '帝人', '', '', '', '', '', '', '', '', '', 'DRIVE_TJ']];
+  const h = harness.build({ books: ledgerBook({ lab: lab, cust: cust }) });
+  return h;
+};
+const W = (h, key, dev) => gpost(h, { action: 'getWorkerList', licenseKey: key, deviceId: dev || 'DEV-W', deviceName: 'x', appVersion: '3.51-X' });
+const ADD = (h, key, name, dev) => gpost(h, { action: 'addWorker', name: name, licenseKey: key, deviceId: dev || 'DEV-W', deviceName: 'x', appVersion: '3.51-X' });
+test('workers_hss_keeps_default_list', () => {
+  const h = teijinEnv();
+  const r = W(h, K1);
+  ok(r.workers && ['川村', '早川', '山口', '田中'].every(n => r.workers.includes(n)), 'HSS は今の7人(' + JSON.stringify(r) + ')');
+  ok(W(h, K4).workers.includes('早川'), '自社の開発用も今のまま');
+});
+test('workers_new_company_starts_empty_and_separate', () => {
+  const h = teijinEnv();
+  const r0 = W(h, K5);
+  ok(r0.ok !== false && Array.isArray(r0.workers) && r0.workers.length === 0, '帝人は空から(' + JSON.stringify(r0) + ')');
+  const a = ADD(h, K5, '佐藤');
+  ok(a.ok === true && JSON.stringify(a.workers) === JSON.stringify(['佐藤']), '帝人に足す(' + JSON.stringify(a) + ')');
+  ok(JSON.stringify(W(h, K5).workers) === JSON.stringify(['佐藤']), '帝人の一覧＝佐藤だけ');
+  ok(JSON.stringify(W(h, K5, 'DEV-W').workers) === JSON.stringify(['佐藤']), '2回目（通過札）でも帝人の一覧');
+  ok(!W(h, K1).workers.includes('佐藤'), 'HSS には出ない');
+  const b = ADD(h, K5, '早川');
+  ok(b.ok === true && b.workers.includes('早川'), '帝人に HSS と同じ名前も足せる(' + JSON.stringify(b) + ')');
+  const c = ADD(h, K5, '佐藤');
+  ok(c.ok === false && /既に登録/.test(c.message), '同じ会社の二重は断る');
+  const d = ADD(h, K1, '鈴木');
+  ok(d.ok === true && W(h, K1).workers.includes('鈴木') && !W(h, K5).workers.includes('鈴木'), 'HSS に足した名前は帝人に出ない');
+});
+test('analysis_workers_only_for_hss', () => {
+  const h = harness.build({});
+  const f = (conn) => { h.ctx.setRequestConn_(conn); return h.ctx.analysisWorkers_(); };
+  ok(JSON.stringify(f('shast-hsseng')) === JSON.stringify(['早川', '山口']), 'HSS は早川・山口だけ');
+  ok(JSON.stringify(f('shast-writer')) === JSON.stringify(['早川', '山口']), '自社の開発用も今のまま');
+  ok(JSON.stringify(f(null)) === JSON.stringify(['早川', '山口']), 'キーの無い端末（猶予）も今のまま');
+  ok(f('shast-teijin') === null, '帝人は制限なし');
+});
 test('ping_no_check', () => {
   const h = gateEnv({ real: true });
   h.failOpen.add(LEDGER_ID);
