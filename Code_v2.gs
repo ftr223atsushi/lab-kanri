@@ -395,11 +395,11 @@ const MODES = {
 const SUFFIX_TO_MODE = { 'huri': '振り', 'roka': 'ろか' };
 
 // 担当者管理 (v2 では担当者リストのみサーバー保存。current は端末ローカル)
-// 3.51：DEFAULT_WORKERS と分析の制限（早川・山口）は HSS の人の名前。HSS・自社の開発用・キーの無い端末だけに使い、
+// 3.51：DEFAULT_WORKERS と分析の制限（早川・山口）は HSS の人の名前。HSS・キーの無い端末だけに使い（自社の開発用 shast-writer は新しい会社と同じ扱い＝帝人と同じ動きを試せる・12/26 田中さん）、
 //       ほかの会社（帝人など）は会社ごとに空から（lab2_workers_<接続先>）・分析は誰でも（12/26 帝人の前に）
 const DEFAULT_WORKERS = ['川村', '山田', '川添', '石徹白', '早川', '田中', '山口'];
 const PROP_WORKERS = 'lab2_workers';
-const LEGACY_WORKER_CONNS_ = ['shast-hsseng', 'shast-writer'];
+const LEGACY_WORKER_CONNS_ = ['shast-hsseng'];
 const HSS_ANALYSIS_WORKERS_ = ['早川', '山口'];
 let REQ_CONN_ = null;   // この呼び出しのキーの接続先（doPost の入口で決める・キー無しは null）
 function setRequestConn_(conn) { REQ_CONN_ = conn ? String(conn) : null; }

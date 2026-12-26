@@ -1000,7 +1000,7 @@ test('workers_hss_keeps_default_list', () => {
   const h = teijinEnv();
   const r = W(h, K1);
   ok(r.workers && ['川村', '早川', '山口', '田中'].every(n => r.workers.includes(n)), 'HSS は今の7人(' + JSON.stringify(r) + ')');
-  ok(W(h, K4).workers.includes('早川'), '自社の開発用も今のまま');
+  ok(Array.isArray(W(h, K4).workers) && W(h, K4).workers.length === 0, '自社の開発用（writer）は新しい会社と同じく空から');
 });
 test('workers_new_company_starts_empty_and_separate', () => {
   const h = teijinEnv();
@@ -1022,7 +1022,7 @@ test('analysis_workers_only_for_hss', () => {
   const h = harness.build({});
   const f = (conn) => { h.ctx.setRequestConn_(conn); return h.ctx.analysisWorkers_(); };
   ok(JSON.stringify(f('shast-hsseng')) === JSON.stringify(['早川', '山口']), 'HSS は早川・山口だけ');
-  ok(JSON.stringify(f('shast-writer')) === JSON.stringify(['早川', '山口']), '自社の開発用も今のまま');
+  ok(f('shast-writer') === null, '自社の開発用（writer）は制限なし（帝人と同じ）');
   ok(JSON.stringify(f(null)) === JSON.stringify(['早川', '山口']), 'キーの無い端末（猶予）も今のまま');
   ok(f('shast-teijin') === null, '帝人は制限なし');
 });
