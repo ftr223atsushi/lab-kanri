@@ -1094,51 +1094,6 @@ test('listSites_returns_company_and_sites', () => {
   ok(Array.isArray(r.sites) && r.sites.length === 1 && r.sites[0].id === 'SIN' && r.sites[0].name === 'in', 'sites はフォルダ直下だけ(' + JSON.stringify(r.sites) + ')');
   ok(h.ran.length === 0, 'doPostAction_ へは行かない');
 });
-// 12/27：キーごとの「現場シートフォルダID」（自社の開発用だけ picker 自社の出力先「デモ現場シート」を見る）
-const FOLDER_HDR = HDR.concat(['現場シートフォルダID']);
-const folderEnv = (cell) => {
-  const books = ledgerBook();
-  books[LEDGER_ID]['lab-kanri'] = [FOLDER_HDR,
-    [K1, 'HSSエンジニヤリング', 'shast-hsseng', '有効', '2027/04/13', '', '', ''],
-    [K4, '自社の開発用', 'shast-writer', '有効', '', '0', '', cell]];
-  const files = {
-    FOH: DF('現場シート', { mimeType: MIME_F, parents: [GDR], driveId: GDR }),
-    SIN: DF('in', { parents: ['FOH'], driveId: GDR, modifiedTime: '2026-10-01T00:00:00.000Z' }),
-    FOWN: DF('現場シート', { mimeType: MIME_F, parents: ['DRIVE_OWN'], driveId: 'DRIVE_OWN' }),
-    SOWN: DF('own', { parents: ['FOWN'], driveId: 'DRIVE_OWN', modifiedTime: '2026-10-02T00:00:00.000Z' }),
-    FDEMO: DF('デモ現場シート', { mimeType: MIME_F, parents: ['T20'], driveId: 'DRIVE_TEST' }),
-    SD1: DF('demo1', { parents: ['FDEMO'], driveId: 'DRIVE_TEST', modifiedTime: '2026-12-27T00:00:00.000Z' }),
-    SD2: DF('demo2', { parents: ['FDEMO'], driveId: 'DRIVE_TEST', modifiedTime: '2026-12-26T00:00:00.000Z' })
-  };
-  const h = harness.build({ books: books, drive: { files: files } });
-  h.ran = [];
-  h.ctx.doPostAction_ = (action, p, respond) => { h.ran.push(action); return respond({ ok: true, ran: action }); };
-  return h;
-};
-test('key_folder_override_lists_that_folder', () => {
-  const h = folderEnv('FDEMO');
-  const r = gpost(h, REQ({ licenseKey: K4, action: 'listSites' }));
-  ok(r.ok === true && r.company === '自社の開発用', '通る(' + JSON.stringify(r) + ')');
-  ok(r.sites.map(s => s.id).join() === 'SD1,SD2', '指定したフォルダの直下を新しい順(' + JSON.stringify(r.sites) + ')');
-  const s = gpost(h, REQ({ licenseKey: K4, action: 'handleScan', spreadsheetId: 'SD2' }));
-  ok(s.ok === true && h.ran.join() === 'handleScan', '指定したフォルダのシートは書ける(' + JSON.stringify(s) + ')');
-  const o = gpost(h, REQ({ licenseKey: K4, deviceId: 'DEV9', action: 'handleScan', spreadsheetId: 'SOWN' }));
-  ok(o.ok === false && o.reason === 'outside', '共有ドライブの現場シートのほうは外になる(' + JSON.stringify(o) + ')');
-  const hs = gpost(h, REQ({ action: 'listSites' }));
-  ok(hs.ok === true && hs.sites.map(x => x.id).join() === 'SIN', '列が空のキー(HSS)は今までどおり(' + JSON.stringify(hs.sites) + ')');
-});
-test('key_folder_override_accepts_url', () => {
-  const h = folderEnv(' https://drive.google.com/drive/folders/FDEMO?usp=sharing ');
-  const r = gpost(h, REQ({ licenseKey: K4, action: 'listSites' }));
-  ok(r.ok === true && r.sites.map(s => s.id).join() === 'SD1,SD2', 'フォルダの URL を貼っても ID を取り出す(' + JSON.stringify(r) + ')');
-});
-test('key_folder_empty_uses_drive_folder', () => {
-  const h = folderEnv('');
-  const r = gpost(h, REQ({ licenseKey: K4, action: 'listSites' }));
-  ok(r.ok === true && r.sites.map(s => s.id).join() === 'SOWN', '空なら共有ドライブ直下の現場シート(' + JSON.stringify(r) + ')');
-  const led = call(h, 'license_ledger_', h.clock.now());
-  ok(!('folder' in led.keys[K4]) && !('folder' in led.keys[K1]), '空の列は台帳の答え(写し)に載せない');
-});
 test('listSites_drive_error_unavailable', () => {
   const h = gateEnv();
   h.ctx.license_siteFolder_(GDR);   // フォルダIDを覚えさせる（ゲートは通り、一覧だけが失敗する状態）

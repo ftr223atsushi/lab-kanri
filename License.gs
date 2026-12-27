@@ -87,7 +87,6 @@ function license_readLedger_(now) {
   const lv = lab.getDataRange().getDisplayValues();
   const lc = license_cols_(lv[0] || []);
   const cKey = lc('キー'), cCo = lc('会社名'), cConn = lc('接続先'), cSt = lc('状態'), cExp = lc('期限'), cLim = lc('台数上限');
-  const cFolder = lc('現場シートフォルダID');   // 12/27：任意の列。入っているキーは共有ドライブ直下の「現場シート」の代わりにこのフォルダを見る
   if (cKey < 0) throw new Error('lab-kanri タブに「キー」の見出しがありません');
   const at = (row, c) => (c < 0 || c >= row.length ? '' : String(row[c]).trim());
   for (let i = 1; i < lv.length; i++) {
@@ -107,8 +106,6 @@ function license_readLedger_(now) {
       limit: isNaN(lim) || lim < 0 ? LICENSE_DEFAULT_LIMIT_ : lim,
       row: i + 1
     };
-    const folder = license_folderIdFrom_(at(row, cFolder));
-    if (folder) keys[key].folder = folder;   // 空は載せない（写しの大きさを増やさない）
   }
 
   const set = book.getSheetByName('設定');
@@ -415,13 +412,6 @@ const LICENSE_LIST_MAX_ = 100;
 // Drive の q に埋め込む文字列の ' と \ を逃がす
 function license_q_(s) { return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
 
-// 「現場シートフォルダID」の欄の値からフォルダIDを取り出す。フォルダの URL（…/folders/<ID>?…）を貼ってもよい
-function license_folderIdFrom_(v) {
-  const t = String(v == null ? '' : v).trim();
-  const m = t.match(/\/folders\/([A-Za-z0-9_-]+)/);
-  return m ? m[1] : t;
-}
-
 // 会社の共有ドライブ直下の「現場シート」フォルダを探す。
 // 1つ → {ok:true, folderId}（6時間覚える）／0 → no_folder／2つ以上 → two_folders（成功だけ覚える＝作った・消した直後にすぐ効く）。
 // 入れ子（親が共有ドライブ直下でない）の「現場シート」は q の in parents で外れる。
@@ -688,15 +678,10 @@ function license_gate_(action, p, now) {
     return { allow: true, company: ck.entry.company, conn: ck.entry.conn };
   }
 
-  let f;
-  if (ck.entry.folder) {
-    f = { ok: true, folderId: ck.entry.folder };   // 12/27：キーの行にフォルダの指定があればそれを見る（自社の開発用＝デモ現場シート）
-  } else {
-    const driveId = ledger.drives && ledger.drives[ck.entry.conn];
-    if (!driveId) return deny('no_folder');
-    f = license_siteFolder_(driveId);
-    if (!f.ok) return deny(f.reason, f.message);
-  }
+  const driveId = ledger.drives && ledger.drives[ck.entry.conn];
+  if (!driveId) return deny('no_folder');
+  const f = license_siteFolder_(driveId);
+  if (!f.ok) return deny(f.reason, f.message);
   if (isSheet) {
     const s = license_sheetAllowed_(id, f.folderId);
     if (!s.ok) return deny(s.reason, s.message);
